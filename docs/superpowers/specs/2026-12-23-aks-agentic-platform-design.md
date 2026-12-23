@@ -1,6 +1,6 @@
 # aks-agentic-platform — conception
 
-Date : 23 décembre 2026. Statut : à valider par Antoine.
+Date : 23 décembre 2026. Statut : validé par Antoine le 23 décembre 2026.
 
 ## Intention
 
@@ -94,6 +94,10 @@ Il remplace le dépôt de Genève (`agentic-ai-azure-and-beyond-geneve-2026`) po
 - GPU allumé à la demande.
 - Scripts PowerShell.
 - Pas de bascule silencieuse du modèle local.
+- `gpt-high` pointe sur `gpt-6-sol` (outils disponibles en Chat Completions).
+- Région : Sweden Central pour tout.
+- Utilisateurs : Antoine, Alexandre et quelques testeurs affectés à la main, dans le seul tenant d'Antoine. La plateforme n'a pas à tourner le jour du talk.
+- Le cluster est arrêté par défaut entre deux séances : `stop.ps1` et `start.ps1` sont des chemins de premier rang, et Terraform doit tolérer un cluster et une base arrêtés (phase 2 non rafraîchie).
 - Commits au nom d'Antoine LOIZEAU ; versions épinglées ; aucun `apply` sans accord.
 
 ## Architecture
@@ -108,7 +112,7 @@ Il remplace le dépôt de Genève (`agentic-ai-azure-and-beyond-geneve-2026`) po
 - **ACR, IP publique statique, Log Analytics** : repris de Genève.
 - **Entra ID** : application API de la gateway (scope `agents.invoke`), application LibreChat, application « portail » pour oauth2-proxy.
 - **Cloudflare** : `events` et `*.events` en A, non proxifiés.
-- **Budget** : `azurerm_consumption_budget_resource_group` avec alerte par e-mail, montant en variable.
+- **Budget** : `azurerm_consumption_budget_resource_group` avec alerte par e-mail, montant en variable (150 USD par mois par défaut — choix par défaut, à confirmer, Antoine n'a pas fixé de montant).
 
 ### Secrets
 
@@ -141,7 +145,7 @@ Ordre des releases Helm, chacune épinglée :
 
 | Nom vu dans LibreChat | Modèle | Déploiement |
 |---|---|---|
-| `gpt-high (foundry)` | `gpt-6.2-sol` | GlobalStandard |
+| `gpt-high (foundry)` | `gpt-6-sol` | GlobalStandard |
 | `gpt-medium (foundry)` | `gpt-6.1-terra` | DataZoneStandard si disponible |
 | `gpt-light (foundry)` | `gpt-6-luna` | DataZoneStandard si disponible |
 | `Phi-4-mini (local GPU)` | `phi-4-mini-instruct` (vLLM, KAITO) | nœud `Standard_NV36ads_A10_v5` |
@@ -151,7 +155,8 @@ Ordre des releases Helm, chacune épinglée :
 - Repli si le quota GPT-6 manque : `gpt-5.6-sol` / `-terra` / `-luna`, par la même variable.
 - Si la gateway refuse un nom avec espace et parenthèses, les identifiants deviennent `gpt-high-foundry`, etc.
 - LibreChat : un seul endpoint personnalisé vers `/v1` de la gateway, liste des modèles lue sur `/v1/models`, jeton Entra de l'utilisateur transmis.
-- Les agents kagent utilisent `gpt-medium` (les outils de `gpt-6.2-sol` exigent l'API Responses).
+- `gpt-6-sol` est préféré à `gpt-6.2-sol`, plus récent, parce que ce dernier n'accepte les appels d'outils que par l'API Responses.
+- Les agents kagent utilisent `gpt-medium`.
 - Nœud GPU arrêté : la gateway renvoie 503 ; une `directResponse` conditionnelle donne un message clair si elle fonctionne, sinon le 503 reste.
 - Prix : le catalogue intégré est complété par une ConfigMap pour GPT-6 et pour le modèle local (coût horaire du GPU ramené au jeton, ou zéro avec mention dans le tableau de bord).
 
