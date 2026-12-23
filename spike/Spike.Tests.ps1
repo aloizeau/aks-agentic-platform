@@ -32,6 +32,7 @@ Describe 'Start-Spike.ps1' {
         $fake.versions = '{"values":[{"version":"1.36","patchVersions":{"1.36.4":{}}},{"version":"1.37","patchVersions":{"1.37.1":{}}}]}'
         $fake.failOn = 'nothing'
         $fake.keySeenByKagent = $null
+        $fake.kagentVersion = '{"kagent_version":"1.1.1"}'
 
         Mock az {
             $line = "az $args"
@@ -47,7 +48,9 @@ Describe 'Start-Spike.ps1' {
             if ($line -match $fake.failOn) { Write-ExitCode 1 }
         }
         Mock kagent {
-            $fake.calls.Add("kagent $args")
+            $line = "kagent $args"
+            $fake.calls.Add($line)
+            if ($line -match '^kagent version') { return $fake.kagentVersion }
             $fake.keySeenByKagent = $env:OPENAI_API_KEY
         }
         Mock Invoke-RestMethod { '$env:SPIKE_TEST_INSTALLER = $env:KAGENT_VERSION' }
@@ -112,6 +115,18 @@ Describe 'Start-Spike.ps1' {
         } finally {
             $env:OPENAI_API_KEY = $previousKey
         }
+    }
+
+    It 'does not install with a kagent CLI that reports <reported>' -ForEach @(
+        @{ reported = '{"kagent_version":"0.6.9"}' }
+        @{ reported = '{"kagent_version":"1.1.10"}' }
+        @{ reported = 'unreadable' }
+    ) {
+        $fake.kagentVersion = $reported
+
+        { & $start -SubscriptionId $subscription -Confirm:$false -WarningAction SilentlyContinue } | Should -Throw '*v1.1.1*PATH*'
+        $fake.calls | Should -Contain 'kagent version --client'
+        $fake.calls -match '^kagent install' | Should -BeNullOrEmpty
     }
 
     It 'stops before creating anything when 1.37 is not offered' {

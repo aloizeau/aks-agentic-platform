@@ -36,7 +36,8 @@ $planFile = 'deploy.tfplan'
 try {
     Invoke-Terraform -Arguments 'init', '-input=false', '-backend-config=backend.hcl' -Show
     # -var wins over terraform.tfvars: Terraform acts on the confirmed subscription.
-    Invoke-Terraform -Arguments 'plan', '-input=false', '-var', "subscription_id=$SubscriptionId",
+    # The id as az writes it: another case would change IDs built from it.
+    Invoke-Terraform -Arguments 'plan', '-input=false', '-var', "subscription_id=$($account.Id)",
     '-var', 'deploy_platform=false', "-out=$planFile" -Show
 
     $changes = @(Get-PlanChange -PlanFile $planFile -Prefix $Prefix)

@@ -17,5 +17,8 @@ terraform/.generated/
 .env
 .env.*
 
+# Output of the spike, which holds IP addresses
+spike-output.txt
+
 # Local working files
 .superpowers/

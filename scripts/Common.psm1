@@ -14,8 +14,8 @@ $script:terraformDirectory = Join-Path $PSScriptRoot '..' 'terraform'
 $script:hiddenValues = @{}
 $script:subscriptionId = $null
 
-# Terraform does not register them (azurerm 5): preflight.ps1 reports them and
-# deploy.ps1 registers the missing ones.
+# Terraform only registers the core set (terraform/providers.tf): preflight.ps1
+# reports the missing ones and deploy.ps1 registers them.
 $script:requiredProviders = @(
     'Microsoft.Compute'
     'Microsoft.ContainerService'

@@ -51,6 +51,13 @@ function Install-KagentPlatform {
         $installer = Invoke-RestMethod -Uri "https://raw.githubusercontent.com/kagent-dev/kagent/$kagentVersion/scripts/get-kagent.ps1"
         & ([scriptblock]::Create($installer))
 
+        # An older kagent found first on the PATH would install its own version.
+        $reported = (Invoke-Tool kagent @('version', '--client')) -join "`n"
+        $wanted = [regex]::Escape($kagentVersion.TrimStart('v'))
+        if ($reported -notmatch "`"kagent_version`":\s*`"v?$wanted`"") {
+            throw "Le CLI kagent trouvé n'est pas en version $kagentVersion : retirez l'autre version du PATH, puis relancez."
+        }
+
         # The CLI refuses to install without a key for its default provider
         # (OpenAI). A real key is never sent to this cluster.
         $env:OPENAI_API_KEY = 'spike-placeholder'

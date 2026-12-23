@@ -42,21 +42,26 @@ function Invoke-Check([string]$Check, [scriptblock]$Body) {
     catch { Add-Result 'Échec' $Check (("$_" -split "`n")[0]) }
 }
 
+# A file of the root module without its comments, or nothing when it is absent.
+function Get-TerraformText([string]$File) {
+    $path = Join-Path $PSScriptRoot '..' 'terraform' $File
+    if (-not (Test-Path $path)) { return }
+    # Windows line endings would hide the end of a line from the next pattern.
+    $text = (Get-Content -Raw $path) -replace '\r\n?', "`n"
+    # Comments go first: a commented fallback is not an override.
+    $text -replace '(?m)(#|//)[^"\r\n]*(?:"[^"\r\n]*"[^"\r\n]*)*$', ''
+}
+
 # The models Terraform will deploy: the model_deployments block of
 # terraform.tfvars when it has one, else the default of variables.tf.
 function Get-ModelDeployment {
-    $directory = Join-Path $PSScriptRoot '..' 'terraform'
     $sources = @(
         @{ File = 'terraform.tfvars'; Start = '(?m)^\s*model_deployments\s*=\s*\{' }
         @{ File = 'variables.tf'; Start = '(?s)variable\s+"model_deployments".*?\bdefault\s*=\s*\{' }
     )
     foreach ($source in $sources) {
-        $path = Join-Path $directory $source.File
-        if (-not (Test-Path $path)) { continue }
-        # Windows line endings would hide the end of a line from the next pattern.
-        $text = (Get-Content -Raw $path) -replace '\r\n?', "`n"
-        # Comments go first: a commented fallback is not an override.
-        $text = $text -replace '(?m)(#|//)[^"\r\n]*(?:"[^"\r\n]*"[^"\r\n]*)*$', ''
+        $text = Get-TerraformText $source.File
+        if (-not $text) { continue }
         $start = [regex]::Match($text, $source.Start)
         if (-not $start.Success) { continue }
 
@@ -164,10 +169,15 @@ Invoke-Check 'Modèles Foundry' {
     }
 }
 
-if ($env:CLOUDFLARE_API_TOKEN) {
-    Add-Result 'OK' 'CLOUDFLARE_API_TOKEN' 'définie'
-} else {
-    Add-Result 'Échec' 'CLOUDFLARE_API_TOKEN' "variable d'environnement absente (Zone:Read et DNS:Edit)"
+# Only public_exposure creates Cloudflare records: without it, no token is needed.
+Invoke-Check 'CLOUDFLARE_API_TOKEN' {
+    if ($env:CLOUDFLARE_API_TOKEN) {
+        Add-Result 'OK' 'CLOUDFLARE_API_TOKEN' 'définie'
+    } elseif ((Get-TerraformText 'terraform.tfvars') -match '(?m)^\s*public_exposure\s*=(?!\s*null\b)') {
+        Add-Result 'Échec' 'CLOUDFLARE_API_TOKEN' "variable d'environnement absente (Zone:Read et DNS:Edit)"
+    } else {
+        Add-Result 'Avertissement' 'CLOUDFLARE_API_TOKEN' 'absente : nécessaire seulement avec public_exposure'
+    }
 }
 
 Add-Result 'Avertissement' 'Rôle Entra ID' "non vérifiable ici : l'identité qui déploie doit pouvoir accorder le consentement à l'échelle du tenant (par exemple Cloud Application Administrator)"

@@ -30,7 +30,8 @@ $account = Confirm-Subscription -SubscriptionId $SubscriptionId
 Write-Information "Abonnement courant : $($account.Name)" -InformationAction Continue
 
 $planFile = 'destroy.tfplan'
-$variables = @('-var', "subscription_id=$SubscriptionId")
+# The id as az writes it: another case would change IDs built from it.
+$variables = @('-var', "subscription_id=$($account.Id)")
 try {
     Invoke-Terraform -Arguments 'init', '-input=false', '-backend-config=backend.hcl' -Show
 

@@ -194,7 +194,7 @@ NetworkPolicies : Grafana, kagent (interface et contrôleur) et agentregistry n'
 
 ## Déroulé
 
-0. **Essai jetable Substrate** dans l'abonnement MCT d'Antoine, lancé par lui avec un script fourni : AKS 1.37, Azure Linux 3, Cilium, un pool. Il doit répondre à : les API de certificats sont-elles servies ; atelet télécharge-t-il gVisor ; un agent démarre-t-il et reprend-il après mise en veille ; Cilium bloque-t-il le trafic Substrate ; kagent `/mcp` est-il appelable à travers agentgateway ; KAITO accepte-t-il le tier Free. Le résultat peut modifier cette conception. Si Substrate ne fonctionne pas sur Azure Linux 3 avec Cilium, l'ordre de repli est (choix par défaut, à confirmer) : d'abord un pool de nœuds Ubuntu 24.04 réservé aux agents, Cilium conservé ; si cela échoue encore, retour vers Antoine avant de toucher au réseau ou à la version de kagent.
+0. **Essai jetable Substrate** dans l'abonnement MCT d'Antoine, lancé par lui avec un script fourni : AKS 1.37, Azure Linux 3, Cilium, un pool. Il doit répondre à : les API de certificats sont-elles servies ; atelet télécharge-t-il gVisor ; un agent démarre-t-il et reprend-il après mise en veille ; Cilium bloque-t-il le trafic Substrate ; kagent `/mcp` est-il appelable à travers agentgateway ; KAITO accepte-t-il le tier Free. Le résultat peut modifier cette conception. Si Substrate ne fonctionne pas sur Azure Linux 3 avec Cilium, l'ordre de repli proposé (à confirmer) est : d'abord un pool de nœuds Ubuntu 24.04 réservé aux agents, Cilium conservé ; si cela échoue encore, retour vers Antoine avant de toucher au réseau ou à la version de kagent.
 1. Phase 1 Azure, validée par `terraform validate` et un `plan`.
 2. Gateway, modèles, LibreChat.
 3. kagent et agents.

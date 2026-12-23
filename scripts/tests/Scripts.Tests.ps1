@@ -224,6 +224,13 @@ Describe 'Scripts' {
             $fake.messages -join "`n" | Should -Match 'Abonnement de test'
         }
 
+        It 'gives Terraform the subscription id as az writes it, whatever the case typed' {
+            $id = 'abcdefab-1111-1111-1111-abcdefabcdef'
+            $fake.account = @{ id = $id; tenantId = $tenant; name = 'Abonnement de test' } | ConvertTo-Json
+            & $deploy -SubscriptionId $id.ToUpperInvariant() -Confirm:$false
+            $fake.calls -match ' plan ' | Should -MatchExactly "-var subscription_id=$id "
+        }
+
         It 'refuses a plan with a destruction without -AllowDestroy' {
             $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'azurerm_key_vault' @('delete', 'create') @{ resource_group_name = 'rg-agtevt' } @{ resource_group_name = 'rg-agtevt' })
             { & $deploy -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*-AllowDestroy*'
@@ -283,6 +290,13 @@ Describe 'Scripts' {
             $fake.calls -match ' destroy ' | Should -BeNullOrEmpty
             Join-Path $terraformDir 'destroy.tfplan' | Should -Not -Exist
             $fake.calls -match 'group delete' | Should -BeNullOrEmpty
+        }
+
+        It 'gives Terraform the subscription id as az writes it, whatever the case typed' {
+            $id = 'abcdefab-1111-1111-1111-abcdefabcdef'
+            $fake.account = @{ id = $id; tenantId = $tenant; name = 'Abonnement de test' } | ConvertTo-Json
+            & $destroy -SubscriptionId $id.ToUpperInvariant() -Confirm:$false
+            $fake.calls -match ' plan ' | Should -MatchExactly "-var subscription_id=$id$"
         }
 
         It 'stops when the typed name differs' {
@@ -416,10 +430,24 @@ Describe 'Scripts' {
             $LASTEXITCODE | Should -Be 1
         }
 
-        It 'returns 1 without CLOUDFLARE_API_TOKEN' {
+        It 'returns 1 without CLOUDFLARE_API_TOKEN when public_exposure is set' {
             $env:CLOUDFLARE_API_TOKEN = ''
+            $tfvars = "public_exposure = {`r`n  zone       = `"example.com`"`r`n  subdomain  = `"events`"`r`n  acme_email = `"a`"`r`n}`r`n"
+            [IO.File]::WriteAllText((Join-Path $terraformDir 'terraform.tfvars'), $tfvars)
             & $preflight -SubscriptionId $subscription
             $LASTEXITCODE | Should -Be 1
+        }
+
+        It 'only warns without CLOUDFLARE_API_TOKEN when <case>' -ForEach @(
+            @{ case = 'there is no terraform.tfvars'; tfvars = $null }
+            @{ case = 'public_exposure is commented out'; tfvars = "# public_exposure = {`r`n#   zone = `"example.com`"`r`n# }`r`n" }
+            @{ case = 'public_exposure is null'; tfvars = "public_exposure = null`r`n" }
+        ) {
+            $env:CLOUDFLARE_API_TOKEN = ''
+            if ($tfvars) { [IO.File]::WriteAllText((Join-Path $terraformDir 'terraform.tfvars'), $tfvars) }
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+            $fake.messages -join "`n" | Should -Match 'Avertissement\s+CLOUDFLARE_API_TOKEN'
         }
 
         It 'only warns about an unregistered resource provider' {
