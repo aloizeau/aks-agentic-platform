@@ -1,0 +1,70 @@
+﻿<#
+.SYNOPSIS
+Destroys the platform. The Terraform state group, rg-<Prefix>-tfstate, is kept.
+
+.DESCRIPTION
+Shows the destruction plan, then asks to type the name of the resource group.
+-WhatIf stops after the plan.
+
+.EXAMPLE
+./scripts/destroy.ps1 -SubscriptionId <id> -WhatIf
+#>
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')]
+    [string]$SubscriptionId,
+
+    [ValidatePattern('^[a-z0-9]{3,10}$')]
+    [string]$Prefix = 'agtevt'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'Common.psm1')
+
+Assert-Tool az, terraform
+$account = Confirm-Subscription -SubscriptionId $SubscriptionId
+Write-Information "Abonnement courant : $($account.Name)" -InformationAction Continue
+
+$planFile = 'destroy.tfplan'
+$variables = @('-var', "subscription_id=$SubscriptionId")
+try {
+    Invoke-Terraform -Arguments 'init', '-input=false', '-backend-config=backend.hcl' -Show
+
+    # A partly destroyed state may have lost its outputs.
+    $output = ''
+    try { $output = Get-TerraformOutput 'resource_group_name' }
+    catch { Write-Verbose "terraform output : $_" }
+    # Without the output, Terraform fails or prints a warning instead of a name.
+    if ($output -match '^[\w.()-]+$') {
+        $resourceGroup = $output
+    } else {
+        $resourceGroup = "rg-$Prefix"
+        Write-Information "Sortie resource_group_name absente de l'état : $resourceGroup supposé." -InformationAction Continue
+    }
+    Assert-ResourceGroupOwned $resourceGroup $Prefix
+
+    Invoke-Terraform -Arguments (@('plan', '-destroy', '-input=false', "-out=$planFile") + $variables) -Show
+    # Also checks every resource group the plan touches.
+    $changes = @(Get-PlanChange -PlanFile $planFile -Prefix $Prefix)
+    if (-not $changes) {
+        Write-Information 'Rien à détruire.' -InformationAction Continue
+        return
+    }
+
+    if (-not $PSCmdlet.ShouldProcess("abonnement $($account.Name)", "Détruire les $($changes.Count) ressources de la plateforme ($resourceGroup)")) {
+        return
+    }
+    if ((Read-Host "Retapez le nom du groupe de ressources ($resourceGroup) pour confirmer") -cne $resourceGroup) {
+        throw "Nom différent : rien n'a été détruit."
+    }
+
+    Invoke-Terraform -Arguments (@('destroy', '-input=false', '-auto-approve') + $variables) -Show
+    Write-Information "Plateforme détruite. L'état reste dans rg-$Prefix-tfstate." -InformationAction Continue
+} catch {
+    Write-Information 'Si le cluster ou PostgreSQL sont arrêtés, lancez start.ps1 puis relancez ce script.' -InformationAction Continue
+    throw
+} finally {
+    Remove-Item -Path (Join-Path $PSScriptRoot '..' 'terraform' $planFile) -ErrorAction Ignore -WhatIf:$false -Confirm:$false
+}

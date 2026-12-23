@@ -1,0 +1,429 @@
+﻿BeforeAll {
+    $script:subscription = '11111111-1111-1111-1111-111111111111'
+    $script:tenant = '22222222-2222-2222-2222-222222222222'
+
+    # The scripts run from a copy, next to a fake terraform directory: no test
+    # can write into the repository.
+    $root = Join-Path $TestDrive 'repo'
+    $script:scripts = Join-Path $root 'scripts'
+    $script:terraformDir = Join-Path $root 'terraform'
+    New-Item -ItemType Directory -Path $scripts, $terraformDir | Out-Null
+    Copy-Item -Path (Join-Path $PSScriptRoot '..' '*.ps*1') -Destination $scripts
+    Copy-Item -Path (Join-Path $PSScriptRoot '..' '..' 'terraform' 'variables.tf') -Destination $terraformDir
+
+    # Stubs so Pester can mock tools that are not installed, and so that a
+    # missing mock can never reach a real cluster or subscription.
+    foreach ($tool in 'az', 'terraform', 'kubectl', 'helm', 'kubelogin') {
+        Set-Item -Path "function:global:$tool" -Value { throw 'Unmocked external tool.' }
+    }
+
+    Import-Module (Join-Path $scripts 'Common.psm1') -Force
+
+    # Mocked functions do not set LASTEXITCODE the way native tools do.
+    function Write-ExitCode([int]$Code) {
+        Set-Variable -Name LASTEXITCODE -Scope Global -Value $Code -WhatIf:$false -Confirm:$false
+    }
+
+    function ConvertTo-Plan([object[]]$Changes) {
+        @{ resource_changes = @($Changes) } | ConvertTo-Json -Depth 8 -Compress
+    }
+
+    function ConvertTo-Change([string]$Type, [string[]]$Actions, [hashtable]$Before, [hashtable]$After) {
+        @{ address = "$Type.this"; type = $Type; change = @{ actions = $Actions; before = $Before; after = $After } }
+    }
+}
+
+AfterAll {
+    Remove-Module Common -ErrorAction Ignore
+    foreach ($tool in 'az', 'terraform', 'kubectl', 'helm', 'kubelogin') {
+        Remove-Item -Path "function:global:$tool" -ErrorAction Ignore
+    }
+}
+
+Describe 'Scripts' {
+    BeforeEach {
+        # Mocks run outside the scope of the test: they share this object.
+        $script:fake = @{}
+        $fake.calls = [Collections.Generic.List[string]]::new()
+        $fake.messages = [Collections.Generic.List[string]]::new()
+        $fake.failOn = 'nothing'
+        $fake.failText = 'boom'
+        $fake.account = @{ id = $subscription; tenantId = $tenant; name = 'Abonnement de test' } | ConvertTo-Json
+        $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'azurerm_resource_group' @('create') $null @{ name = 'rg-agtevt' })
+        $fake.rgOutput = 'rg-agtevt'
+        $fake.pools = '[{"name":"system","nodeLabels":null}]'
+        $fake.aksPower = 'Running'
+        $fake.pgState = 'Ready'
+        $fake.registered = @(
+            'Microsoft.Compute', 'Microsoft.ContainerService', 'Microsoft.CognitiveServices', 'Microsoft.DBforPostgreSQL',
+            'Microsoft.KeyVault', 'Microsoft.Network', 'Microsoft.OperationalInsights', 'Microsoft.Insights',
+            'Microsoft.ContainerRegistry', 'Microsoft.ManagedIdentity', 'Microsoft.Storage', 'Microsoft.Consumption')
+        $fake.aksVersions = '{"values":[{"version":"1.36"},{"version":"1.37","isPreview":null}]}'
+        $fake.gpuLimit = 36
+        $fake.dasLimit = 20
+        $fake.modelQuota = 100
+
+        Mock -ModuleName Common az {
+            $line = "az $args"
+            $fake.calls.Add($line)
+            if ($line -match $fake.failOn) { Write-ExitCode 1; return $fake.failText }
+            switch -Regex ($line) {
+                '^az account show' { return $fake.account }
+                '^az provider list' {
+                    return (@($fake.registered | ForEach-Object { @{ namespace = $_; registrationState = 'Registered' } }) | ConvertTo-Json -AsArray)
+                }
+                '^az aks get-versions' { return $fake.aksVersions }
+                '^az aks nodepool list' { return $fake.pools }
+                '^az aks show' { return (@{ powerState = @{ code = $fake.aksPower } } | ConvertTo-Json) }
+                '^az postgres flexible-server show' { return (@{ state = $fake.pgState } | ConvertTo-Json) }
+                '^az vm list-usage' {
+                    return (@(
+                            @{ name = @{ value = 'standardDASv5Family' }; currentValue = 0; limit = $fake.dasLimit }
+                            @{ name = @{ value = 'standardNVADSA10v5Family' }; currentValue = 0; limit = $fake.gpuLimit }
+                        ) | ConvertTo-Json -Depth 4)
+                }
+                '^az cognitiveservices model list' {
+                    return (@(
+                            foreach ($model in @(
+                                    @('gpt-6-sol', '2026-09-22', 'GlobalStandard'),
+                                    @('gpt-6.1-terra', '2026-10-26', 'DataZoneStandard'),
+                                    @('gpt-6-luna', '2026-09-22', 'DataZoneStandard'))) {
+                                @{ model = @{ format = 'OpenAI'; name = $model[0]; version = $model[1]; skus = @(@{ name = $model[2] }) } }
+                            }) | ConvertTo-Json -Depth 6)
+                }
+                '^az cognitiveservices usage list' {
+                    return (@(
+                            foreach ($name in 'OpenAI.GlobalStandard.gpt-6-sol', 'OpenAI.DataZoneStandard.gpt-6.1-terra', 'OpenAI.DataZoneStandard.gpt-6-luna') {
+                                @{ name = @{ value = $name }; currentValue = 0; limit = $fake.modelQuota }
+                            }) | ConvertTo-Json -Depth 4)
+                }
+                '^az cognitiveservices account deployment list' { return '[]' }
+                '^az ad signed-in-user show' { return '"33333333-3333-3333-3333-333333333333"' }
+                '^az storage account show' { return '{"id":"/fake/storage"}' }
+            }
+        }
+        Mock -ModuleName Common terraform {
+            $line = "terraform $args"
+            $fake.calls.Add($line)
+            if ($line -match $fake.failOn) { Write-ExitCode 1; return $fake.failText }
+            switch -Regex ($line) {
+                ' version -json' { return '{"terraform_version":"1.14.3"}' }
+                ' show -json' { return $fake.plan }
+                ' output -raw resource_group_name' { return $fake.rgOutput }
+            }
+        }
+        Mock -ModuleName Common kubectl { $fake.calls.Add("kubectl $args") }
+        Mock -ModuleName Common Write-Information { $fake.messages.Add("$MessageData") }
+        Mock Write-Information { $fake.messages.Add("$MessageData") }
+        Mock Start-Sleep { }
+    }
+
+    Context 'Common.psm1' {
+        It 'returns the name, id and tenant of the current subscription' {
+            $account = Confirm-Subscription -SubscriptionId $subscription
+            $account.Name | Should -Be 'Abonnement de test'
+            $account.Id | Should -Be $subscription
+            $account.TenantId | Should -Be $tenant
+        }
+
+        It 'refuses a resource group outside the prefix' {
+            { Assert-ResourceGroupOwned 'rg-siteweb' 'agtevt' } | Should -Throw '*rg-siteweb*'
+            { Assert-ResourceGroupOwned 'rg-agtevt-nodes' 'agtevt' } | Should -Not -Throw
+        }
+
+        It 'names the missing tools' {
+            { Assert-Tool 'az', 'outil-absent' } | Should -Throw '*outil-absent*'
+        }
+
+        It 'keeps subscription and tenant ids out of error messages' {
+            $null = Confirm-Subscription -SubscriptionId $subscription
+            $fake.failOn = 'group list'
+            $fake.failText = "denied for $subscription in $tenant"
+            $message = try { Invoke-Az group list } catch { "$_" }
+            $message | Should -Match 'denied for'
+            $message | Should -Not -Match $subscription
+            $message | Should -Not -Match $tenant
+        }
+
+        It 'reads a Terraform output from the terraform directory' {
+            Get-TerraformOutput 'resource_group_name' | Should -Be 'rg-agtevt'
+            $fake.calls[-1] | Should -BeLike "terraform -chdir=*terraform output -raw resource_group_name"
+        }
+    }
+
+    Context 'deploy.ps1' {
+        BeforeAll { $script:deploy = Join-Path $scripts 'deploy.ps1' }
+
+        It 'throws before any terraform call on another subscription' {
+            { & $deploy -SubscriptionId '99999999-9999-9999-9999-999999999999' -Confirm:$false } | Should -Throw '*Abonnement de test*'
+            $fake.calls -match '^terraform' | Should -BeNullOrEmpty
+        }
+
+        It 'stops after the plan under -WhatIf' {
+            $fake.registered = @()
+            & $deploy -SubscriptionId $subscription -WhatIf
+            $fake.calls -match ' plan ' | Should -HaveCount 1
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+            $fake.calls -match 'provider register' | Should -BeNullOrEmpty
+        }
+
+        It 'plans phase 1 in the confirmed subscription, registers providers, then applies the saved plan' {
+            $fake.registered = @($fake.registered | Where-Object { $_ -ne 'Microsoft.KeyVault' })
+            & $deploy -SubscriptionId $subscription -Confirm:$false
+
+            $fake.calls -match ' init ' | Should -BeLike '*-backend-config=backend.hcl*'
+            $plan = $fake.calls -match ' plan '
+            $plan | Should -BeLike "*-var subscription_id=$subscription*"
+            $plan | Should -BeLike '*-var deploy_platform=false*'
+            $register = $fake.calls.IndexOf('az provider register --namespace Microsoft.KeyVault --wait')
+            $apply = $fake.calls.FindIndex({ param($c) $c -like 'terraform * apply *deploy.tfplan' })
+            $register | Should -BeGreaterThan -1
+            $apply | Should -BeGreaterThan $register
+            $fake.messages -join "`n" | Should -Match 'Abonnement de test'
+        }
+
+        It 'refuses a plan with a destruction without -AllowDestroy' {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'azurerm_key_vault' @('delete', 'create') @{ resource_group_name = 'rg-agtevt' } @{ resource_group_name = 'rg-agtevt' })
+            { & $deploy -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*-AllowDestroy*'
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+        }
+
+        It 'applies a destruction with -AllowDestroy' {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'azurerm_key_vault' @('delete') @{ resource_group_name = 'rg-agtevt' } $null)
+            & $deploy -SubscriptionId $subscription -AllowDestroy -Confirm:$false
+            $fake.calls -match ' apply ' | Should -HaveCount 1
+        }
+
+        It 'refuses a plan touching a resource group outside the prefix' {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'azurerm_resource_group' @('update') @{ name = 'rg-siteweb' } @{ name = 'rg-siteweb' })
+            { & $deploy -SubscriptionId $subscription -AllowDestroy -Confirm:$false } | Should -Throw '*rg-siteweb*'
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+        }
+
+        It 'says that running again is safe after a failed apply' {
+            $fake.failOn = ' apply '
+            { & $deploy -SubscriptionId $subscription -Confirm:$false } | Should -Throw
+            $fake.messages -join "`n" | Should -Match 'relancer'
+        }
+    }
+
+    Context 'destroy.ps1' {
+        BeforeAll { $script:destroy = Join-Path $scripts 'destroy.ps1' }
+
+        BeforeEach {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'azurerm_resource_group' @('delete') @{ name = 'rg-agtevt' } $null)
+            $fake.typed = 'rg-agtevt'
+            Mock Read-Host { $fake.typed }
+        }
+
+        It 'destroys after the group name is typed again' {
+            & $destroy -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match ' destroy ' | Should -BeLike "*-auto-approve*-var subscription_id=$subscription*"
+            $fake.calls -match 'group delete' | Should -BeNullOrEmpty
+        }
+
+        It 'stops when the typed name differs' {
+            $fake.typed = 'rg-agtev'
+            { & $destroy -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*rien n''a été détruit*'
+            $fake.calls -match ' destroy ' | Should -BeNullOrEmpty
+        }
+
+        It 'destroys nothing under -WhatIf' {
+            & $destroy -SubscriptionId $subscription -WhatIf
+            $fake.calls -match ' destroy ' | Should -BeNullOrEmpty
+            Should -Invoke Read-Host -Times 0
+        }
+
+        It 'refuses a state whose resource group is outside the prefix' {
+            $fake.rgOutput = 'rg-siteweb'
+            { & $destroy -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*rg-siteweb*'
+            $fake.calls -match ' destroy ' | Should -BeNullOrEmpty
+        }
+
+        It 'assumes rg-<prefix> when the state has no output left' {
+            $fake.rgOutput = 'Warning: No outputs found'
+            & $destroy -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match ' destroy ' | Should -HaveCount 1
+        }
+
+        It 'throws before any terraform call on another subscription' {
+            { & $destroy -SubscriptionId '99999999-9999-9999-9999-999999999999' -Confirm:$false } | Should -Throw
+            $fake.calls -match '^terraform' | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'stop.ps1' {
+        BeforeAll { $script:stop = Join-Path $scripts 'stop.ps1' }
+
+        It 'does not stop the cluster while a KAITO GPU pool exists' {
+            $fake.pools = '[{"name":"system","nodeLabels":null},{"name":"gpu","nodeLabels":{"kaito.sh/workspace":"llm"}}]'
+            { & $stop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*GPU*'
+            $fake.calls -match ' stop ' | Should -BeNullOrEmpty
+        }
+
+        It 'stops the cluster then PostgreSQL and says what is still billed' {
+            & $stop -SubscriptionId $subscription -Confirm:$false
+            $stopped = @($fake.calls -match ' stop ')
+            $stopped[0] | Should -Be 'az aks stop --resource-group rg-agtevt --name aks-agtevt'
+            $stopped[1] | Should -Be 'az postgres flexible-server stop --resource-group rg-agtevt --name psql-agtevt'
+            $fake.messages -join "`n" | Should -Match '7 jours'
+            $fake.messages -join "`n" | Should -Match 'IP publique'
+        }
+
+        It 'leaves what is already stopped' {
+            $fake.aksPower = 'Stopped'
+            $fake.pgState = 'Stopped'
+            & $stop -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match ' stop ' | Should -BeNullOrEmpty
+        }
+
+        It 'stops nothing under -WhatIf' {
+            & $stop -SubscriptionId $subscription -WhatIf
+            $fake.calls -match ' stop ' | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'start.ps1' {
+        BeforeAll { $script:startScript = Join-Path $scripts 'start.ps1' }
+
+        BeforeEach { $fake.aksPower = 'Stopped' }
+
+        It 'succeeds when PostgreSQL answers that it is already started' {
+            $fake.failOn = 'flexible-server start'
+            $fake.failText = 'The server is already started.'
+            & $startScript -SubscriptionId $subscription -Confirm:$false
+            $fake.calls | Should -Contain 'az aks start --resource-group rg-agtevt --name aks-agtevt'
+            $fake.calls[-1] | Should -BeLike 'kubectl --context aks-agtevt-admin wait --for=condition=Ready nodes --all*'
+        }
+
+        It 'stops on any other PostgreSQL error' {
+            $fake.failOn = 'flexible-server start'
+            $fake.pgState = 'Stopped'
+            { & $startScript -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*boom*'
+            $fake.calls -match 'aks start' | Should -BeNullOrEmpty
+        }
+
+        It 'starts nothing under -WhatIf' {
+            & $startScript -SubscriptionId $subscription -WhatIf
+            $fake.calls -match ' start ' | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'preflight.ps1' {
+        BeforeAll { $script:preflight = Join-Path $scripts 'preflight.ps1' }
+
+        BeforeEach {
+            $script:previousToken = $env:CLOUDFLARE_API_TOKEN
+            $env:CLOUDFLARE_API_TOKEN = 'secret-token-value'
+        }
+
+        AfterEach {
+            $env:CLOUDFLARE_API_TOKEN = $previousToken
+            Remove-Item -Path (Join-Path $terraformDir 'terraform.tfvars') -ErrorAction Ignore
+        }
+
+        It 'returns 0 when everything is there, without changing anything or printing the token' {
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+            $fake.calls -match ' (create|register|update|delete|apply) ' | Should -BeNullOrEmpty
+            $output = $fake.messages -join "`n"
+            $output | Should -Not -Match 'secret-token-value'
+            $output | Should -Match 'Cloud Application Administrator'
+            $output | Should -Match 'gpt-5\.6'
+        }
+
+        It 'returns 1 when 1.37 is missing' {
+            $fake.aksVersions = '{"values":[{"version":"1.36"}]}'
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+        }
+
+        It 'returns 0 when only the GPU quota is missing' {
+            $fake.gpuLimit = 0
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+        }
+
+        It 'returns 1 when <name>' -ForEach @(
+            @{ name = 'the DASv5 quota is short'; key = 'dasLimit'; value = 8 }
+            @{ name = 'a model quota is short'; key = 'modelQuota'; value = 10 }
+        ) {
+            $fake[$key] = $value
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+        }
+
+        It 'returns 1 without CLOUDFLARE_API_TOKEN' {
+            $env:CLOUDFLARE_API_TOKEN = ''
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+        }
+
+        It 'only warns about an unregistered resource provider' {
+            $fake.registered = @()
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+            $fake.messages -join "`n" | Should -Match 'Microsoft\.KeyVault'
+        }
+
+        It 'checks the models overridden in terraform.tfvars' {
+            Set-Content -Path (Join-Path $terraformDir 'terraform.tfvars') -Value @'
+model_deployments = {
+  gpt-high = {
+    alias         = "gpt-high"
+    model_name    = "gpt-absent" # { not a brace
+    model_version = "2026-07-09"
+    sku_name      = "GlobalStandard"
+    capacity      = 50
+  }
+}
+'@
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            $fake.messages -join "`n" | Should -Match 'gpt-absent'
+        }
+    }
+
+    Context 'bootstrap-state.ps1' {
+        BeforeAll { $script:bootstrap = Join-Path $scripts 'bootstrap-state.ps1' }
+
+        AfterEach { Remove-Item -Path (Join-Path $terraformDir 'backend.hcl') -ErrorAction Ignore }
+
+        It 'creates nothing under -WhatIf' {
+            & $bootstrap -SubscriptionId $subscription -WhatIf
+            $fake.calls -match ' (create|update) ' | Should -BeNullOrEmpty
+            Join-Path $terraformDir 'backend.hcl' | Should -Not -Exist
+        }
+
+        It 'creates a keyless versioned state account and writes backend.hcl without ids' {
+            # A second run: the role assignment is already there.
+            $fake.failOn = 'role assignment create'
+            $fake.failText = 'RoleAssignmentExists'
+            & $bootstrap -SubscriptionId $subscription -Confirm:$false
+
+            $fake.calls -match 'group create' | Should -BeLike '*--name rg-agtevt-tfstate *'
+            $fake.calls -match 'blob-service-properties update' | Should -BeLike '*--enable-versioning true*'
+            $backend = Get-Content -Raw (Join-Path $terraformDir 'backend.hcl')
+            $backend | Should -Match 'resource_group_name\s+= "rg-agtevt-tfstate"'
+            $backend | Should -Match 'storage_account_name = "stagtevttf[0-9a-f]{8}"'
+            $backend | Should -Match 'use_azuread_auth\s+= true'
+            $backend | Should -Not -Match $subscription
+        }
+
+        It 'creates the account without shared keys when it does not exist' {
+            Mock -ModuleName Common az {
+                $line = "az $args"
+                $fake.calls.Add($line)
+                if ($line -match '^az account show') { return $fake.account }
+                if ($line -match '^az storage account show' -and -not ($fake.calls -match 'storage account create')) {
+                    Write-ExitCode 3
+                    return 'ResourceNotFound'
+                }
+                if ($line -match '^az storage account show') { return '{"id":"/fake/storage"}' }
+                if ($line -match 'signed-in-user') { return '"me"' }
+            }
+            & $bootstrap -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match 'storage account create' | Should -BeLike '*--sku Standard_ZRS*--allow-shared-key-access false*'
+        }
+    }
+}
