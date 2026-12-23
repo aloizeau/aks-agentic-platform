@@ -1,6 +1,7 @@
 # Plan only, against a mocked provider: no Azure access. random is not mocked:
-# it runs locally and its values are ephemeral.
+# it runs locally and its values are ephemeral. time is mocked: no real waiting.
 mock_provider "azurerm" {}
+mock_provider "time" {}
 
 # Azure IDs are computed, so unknown at plan: give them their real shape, so that
 # the scopes of the role assignments can be asserted.
@@ -9,6 +10,13 @@ override_resource {
   override_during = plan
   values = {
     id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-agtevt/providers/Microsoft.KeyVault/vaults/kv-agtevt"
+  }
+}
+override_resource {
+  target          = azurerm_role_assignment.deployer
+  override_during = plan
+  values = {
+    id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-agtevt/providers/Microsoft.KeyVault/vaults/kv-agtevt/providers/Microsoft.Authorization/roleAssignments/55555555-5555-5555-5555-555555555555"
   }
 }
 override_resource {
@@ -91,6 +99,24 @@ run "vault" {
       azurerm_role_assignment.deployer.role_definition_id == "/subscriptions/${var.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/${var.role_ids.key_vault_secrets_officer}"
     )
     error_message = "The deployer must be Key Vault Secrets Officer on the vault."
+  }
+}
+
+# The secrets' depends_on cannot be asserted: only the wait itself and what
+# triggers it are visible to a test.
+run "secrets_wait_for_rbac_propagation" {
+  command = plan
+
+  assert {
+    condition     = time_sleep.deployer_rbac.create_duration == "90s"
+    error_message = "Secrets must be written 90 s after the Officer assignment, for RBAC to propagate."
+  }
+  assert {
+    condition = (
+      length(time_sleep.deployer_rbac.triggers) == 1 &&
+      time_sleep.deployer_rbac.triggers["officer_assignment_id"] == azurerm_role_assignment.deployer.id
+    )
+    error_message = "The wait must happen again only when the Officer assignment is created or replaced."
   }
 }
 

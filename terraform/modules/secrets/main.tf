@@ -4,6 +4,7 @@ terraform {
   required_providers {
     azurerm = { source = "hashicorp/azurerm", version = "~> 5.6" }
     random  = { source = "hashicorp/random", version = "~> 3.7" }
+    time    = { source = "hashicorp/time", version = "~> 0.14" }
   }
 }
 
@@ -60,6 +61,18 @@ resource "azurerm_role_assignment" "deployer" {
   principal_id       = var.deployer_object_id
 }
 
+# A new role assignment takes a while to reach the Key Vault data plane, and the
+# provider reads a secret before creating it: without this wait, the first apply
+# (and a redeployment after destroy) fails with 403. The trigger makes it happen
+# only when the assignment is created or replaced.
+resource "time_sleep" "deployer_rbac" {
+  create_duration = "90s"
+
+  triggers = {
+    officer_assignment_id = azurerm_role_assignment.deployer.id
+  }
+}
+
 # Generated values are ephemeral and write-only: they are stored in Key Vault
 # only, neither in the plan nor in the state. A new value is drawn on every run
 # but written only when secret_version changes.
@@ -85,7 +98,7 @@ resource "azurerm_key_vault_secret" "generated" {
   value_wo_version = var.secret_version
   tags             = var.tags
 
-  depends_on = [azurerm_role_assignment.deployer]
+  depends_on = [time_sleep.deployer_rbac]
 }
 
 # Not write-only: the value is already in the state of the module producing it,
@@ -98,7 +111,7 @@ resource "azurerm_key_vault_secret" "external" {
   value        = var.external_secrets[each.key]
   tags         = var.tags
 
-  depends_on = [azurerm_role_assignment.deployer]
+  depends_on = [time_sleep.deployer_rbac]
 }
 
 # Created so that readers can be granted before the real value exists. The fixed
@@ -113,7 +126,7 @@ resource "azurerm_key_vault_secret" "placeholder" {
   value_wo_version = 1
   tags             = var.tags
 
-  depends_on = [azurerm_role_assignment.deployer]
+  depends_on = [time_sleep.deployer_rbac]
 
   lifecycle {
     # A version set by hand carries its own tags.

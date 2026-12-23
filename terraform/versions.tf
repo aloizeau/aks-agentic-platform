@@ -8,6 +8,7 @@ terraform {
     kubernetes = { source = "hashicorp/kubernetes", version = "~> 2.38" }
     helm       = { source = "hashicorp/helm", version = "~> 3.0" }
     random     = { source = "hashicorp/random", version = "~> 3.7" }
+    time       = { source = "hashicorp/time", version = "~> 0.14" }
     cloudflare = { source = "cloudflare/cloudflare", version = "~> 5.25" }
   }
 
