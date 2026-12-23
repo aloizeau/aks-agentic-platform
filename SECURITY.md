@@ -10,7 +10,7 @@ Use GitHub private vulnerability reporting: open the **Security** tab of this re
 
 - **Key Vault in RBAC mode.** The identity running Terraform is Key Vault Secrets Officer on the vault. Each workload identity is Key Vault Secrets User on the individual secrets it reads, never on the vault.
 - **Generated values never reach the Terraform state.** They come from `ephemeral` resources and are written through write-only attributes, so they are stored in Key Vault only, not in the plan or the state.
-- **Federated credentials everywhere.** Workload identities and the portal application authenticate with Kubernetes service account tokens, not client secrets. Foundry has API keys disabled, and the container registry has no admin user.
+- **Federated credentials everywhere, except LibreChat (below).** Workload identities and the portal application authenticate with Kubernetes service account tokens, not client secrets. Foundry has API keys disabled, and the container registry has no admin user.
 
 | Secret | Origin | Where it lives |
 |---|---|---|
@@ -46,7 +46,7 @@ Never commit a state file, a plan file, `terraform.tfvars` or `backend.hcl`. A p
 
 ## Local AKS admin accounts
 
-Local accounts are **enabled**. This is a proof-of-concept choice: the presenter and Terraform use the admin kubeconfig (`start.ps1` fetches it with `--admin`). Its client certificate cannot be revoked and is stored in the Terraform state. In production, set `local_account_disabled = true` in [terraform/modules/foundation/main.tf](terraform/modules/foundation/main.tf) and grant access through `aks_admin_group_object_ids`.
+Local accounts are **enabled**. This is a proof-of-concept choice: the presenter uses the admin kubeconfig (`start.ps1` fetches it with `--admin`), and Terraform's Kubernetes and Helm providers will use it in a later phase. Its client certificate cannot be revoked and is stored in the Terraform state. In production, set `local_account_disabled = true` in [terraform/modules/foundation/main.tf](terraform/modules/foundation/main.tf) and grant access through `aks_admin_group_object_ids`. This would break [scripts/start.ps1](scripts/start.ps1), which runs `az aks get-credentials --admin`: change it too.
 
 ## Publicly reachable
 
@@ -66,7 +66,7 @@ PostgreSQL has no public access. There is no private endpoint or hub network: th
 
 `secret_version` is an input of `terraform/modules/secrets` (default 1). The root module does not set it: to use it, add `secret_version = 2` to the `module "secrets"` block of [terraform/main.tf](terraform/main.tf).
 
-**Bumping it regenerates ALL generated secrets at once**, including the database passwords and the LibreChat encryption keys. Data encrypted with the previous LibreChat keys becomes unreadable.
+**Bumping it regenerates ALL generated secrets at once**, including the database passwords and the LibreChat encryption keys. Data encrypted with the previous LibreChat keys is unreadable until those keys are restored from the earlier secret versions that Key Vault keeps.
 
 ### Deploying from another identity
 
@@ -77,4 +77,4 @@ $scope = az group show --name rg-agtevt --query id --output tsv
 az role assignment create --assignee-object-id <object-id> --assignee-principal-type User --role "Key Vault Secrets Officer" --scope $scope
 ```
 
-The new identity also needs access to the state (the Storage Blob Data Contributor role on the state account). The plan replaces the role assignments tied to the deploying identity, so `deploy.ps1` asks for `-AllowDestroy`: read the plan first. The previous identity loses its sign-in assignment to the applications unless it is listed in `authorized_principal_object_ids`.
+The new identity also needs access to the state, and on another workstation the git-ignored `terraform/backend.hcl`. Run `./scripts/bootstrap-state.ps1` again as that identity (a signed-in user), with the same `-Prefix` and `-Location` as the first time: it writes the file and grants Storage Blob Data Contributor on the state account. The plan replaces the role assignments tied to the deploying identity, so `deploy.ps1` asks for `-AllowDestroy`: read the plan first. The previous identity loses its sign-in assignment to the applications unless it is listed in `authorized_principal_object_ids`.

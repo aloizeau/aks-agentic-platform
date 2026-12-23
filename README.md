@@ -1,6 +1,6 @@
 # aks-agentic-platform
 
-Terraform and PowerShell for an AI agent platform on Azure Kubernetes Service, built on the open-source Solo.io stack (kagent, agentgateway, agentregistry), Microsoft Entra ID, Cloudflare DNS and KAITO.
+Terraform and PowerShell for the Azure foundation of an AI agent platform on Azure Kubernetes Service, with Microsoft Entra ID and Cloudflare DNS. The open-source Solo.io stack (kagent, agentgateway, agentregistry) and a local model served by KAITO are planned on top of it.
 
 It accompanies the talk « Agents IA : du POC à la prod, sans perdre sa souveraineté » ("AI agents: from proof of concept to production without losing sovereignty"), Paris, 2 February 2027.
 
@@ -90,7 +90,7 @@ az account set --subscription <subscription-id>
 | `start.ps1` | Starts PostgreSQL then the cluster, fetches the admin kubeconfig, waits for the nodes | `-Prefix`, `-WhatIf` |
 | `destroy.ps1` | Shows the destroy plan and asks you to type the resource group name; keeps the state group | `-Prefix`, `-WhatIf` |
 
-`-SubscriptionId` is mandatory and must match the current `az` subscription. `-Prefix` defaults to `agtevt`: pass it if you changed `name_prefix`. `destroy.ps1` needs the cluster and the database to be running.
+`-SubscriptionId` is mandatory and must match the current `az` subscription. `-Prefix` defaults to `agtevt`: pass it if you changed `name_prefix`. `bootstrap-state.ps1` and `preflight.ps1` also take `-Location` (default `swedencentral`): pass it if you changed `location`, which `preflight.ps1` does not read from `terraform.tfvars`. `destroy.ps1` needs the cluster and the database to be running.
 
 ## Costs
 
@@ -104,6 +104,8 @@ No price is given here. Estimate with the [Azure pricing calculator](https://azu
 - Foundry, per token.
 
 **While it is stopped** with `stop.ps1`, you still pay for the disks, PostgreSQL storage and backups, the public IP, Key Vault, the container registry and the retained logs. Foundry is billed per token: nothing without calls.
+
+**The state storage account** in `rg-<prefix>-tfstate` also keeps costing money, stopped or not, including after `destroy.ps1`, which keeps it.
 
 **Azure restarts a stopped PostgreSQL server by itself after 7 days**, and its billing resumes. Run `stop.ps1` again.
 
@@ -124,9 +126,9 @@ Alerts are e-mails at 50 % and 80 % of actual spend and 100 % of forecast. **It 
 | Kubernetes (node OS: Azure Linux) | 1.37 |
 | PostgreSQL | 17 |
 | Terraform | 1.11 or later (CI uses 1.14.3) |
-| `azurerm` / `azuread` / `azapi` providers | 5.16.0 / 3.10.0 / 2.14.0 |
+| `azurerm` / `azuread` providers | 5.16.0 / 3.10.0 |
 | `cloudflare` / `random` / `time` providers | 5.30.0 / 3.9.1 / 0.14.2 |
-| `kubernetes` / `helm` providers (declared, not used yet) | 2.38.0 / 3.3.0 |
+| `azapi` / `kubernetes` / `helm` providers (declared, not used yet) | 2.14.0 / 2.38.0 / 3.3.0 |
 | TFLint / Pester / PSScriptAnalyzer (CI) | 0.66.0 / 5.7.1 / 1.24.0 |
 | kagent / agentgateway / Gateway API (spike) | 1.1.1 / 1.8.1 / 1.7.0 |
 | Agent Substrate / agentregistry (planned) | 1.1.0 / 0.5.0 |
@@ -150,7 +152,7 @@ Provider versions are locked in [terraform/.terraform.lock.hcl](terraform/.terra
 
 ## Tests
 
-No Azure access is needed.
+No Azure access is needed. The script tests require Pester 5 (CI pins 5.7.1).
 
 ```powershell
 terraform -chdir=terraform init -backend=false
