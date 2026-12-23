@@ -1,0 +1,14 @@
+# Only ever applied with --dry-run=server: a real apply creates a paid GPU node.
+apiVersion: kaito.sh/v1beta1
+kind: Workspace
+metadata:
+  name: spike-workspace
+  namespace: default
+resource:
+  instanceType: Standard_NV36ads_A10_v5
+  labelSelector:
+    matchLabels:
+      apps: phi-4-mini
+inference:
+  preset:
+    name: phi-4-mini-instruct

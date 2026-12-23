@@ -1,0 +1,16 @@
+# Smallest Agent the spike needs. The Harness and the ModelConfig both come from
+# 'kagent install'. The model key is a placeholder, so turns end in a model error.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: spike-agent
+  namespace: kagent
+spec:
+  harnessRef:
+    name: kagent-default
+  template:
+    inline:
+      description: Throwaway agent for the Substrate spike.
+      modelConfig:
+        name: default-model-config
+      systemPrompt: Answer in one short sentence.
