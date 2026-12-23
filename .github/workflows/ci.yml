@@ -64,10 +64,10 @@ jobs:
           Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0
           $findings = @(
             'scripts', 'spike' | Where-Object { Test-Path $_ } | ForEach-Object {
-              Invoke-ScriptAnalyzer -Path $_ -Recurse -Severity Warning, Error
+              Invoke-ScriptAnalyzer -Path $_ -Recurse -Severity ParseError, Error, Warning
             }
           )
           if ($findings.Count -gt 0) {
-            $findings | Format-Table -AutoSize | Out-String | Write-Host
+            $findings | Format-Table Severity, RuleName, ScriptName, Line, Message -Wrap | Out-String -Width 200 | Write-Host
             exit 1
           }
