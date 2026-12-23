@@ -103,14 +103,36 @@ function Send-AgentMessage {
     $reply['result']['task']
 }
 
-# Reads the Substrate API logs. A duration, unlike a timestamp, does not depend on this computer's clock.
+# Reads Substrate logs. A duration, unlike a timestamp, does not depend on this computer's clock.
 function Get-SubstrateLog {
-    param([Diagnostics.Stopwatch]$Since, [string]$Pattern)
+    param([string]$App, [Diagnostics.Stopwatch]$Since, [string]$Pattern)
 
     $seconds = [math]::Ceiling($Since.Elapsed.TotalSeconds) + 1
-    $lines = Invoke-Kubectl @('--namespace', 'ate-system', 'logs', '--selector', 'app=ate-api-server',
-        '--container', 'ate-api-server', '--tail=-1', "--since=${seconds}s")
+    $lines = Invoke-Kubectl @('--namespace', 'ate-system', 'logs', '--selector', "app=$App",
+        '--container', $App, '--tail=-1', "--since=${seconds}s")
     $lines | Where-Object { $_ -match $Pattern }
+}
+
+# Returns the actor of each checkpoint or restore that succeeded. atelet writes this
+# record when the operation ends; error.type is present only when it failed.
+function Get-SucceededActor {
+    param([string[]]$Lines)
+
+    foreach ($line in $Lines) {
+        $record = $line | ConvertFrom-Json -AsHashtable
+        if (-not $record.ContainsKey('error.type')) { $record['ate.actor.uid'] }
+    }
+}
+
+# Tells whether the agent ran the turn up to the model. With the placeholder key,
+# the proof is OpenAI's own authentication error.
+function Test-ModelReached {
+    param([hashtable]$Task)
+
+    $status = $Task['status']
+    if ($status['state'] -eq 'TASK_STATE_COMPLETED') { return $true }
+    $text = $status['message'] ? (@($status['message']['parts'] | ForEach-Object { $_['text'] }) -join "`n") : ''
+    $status['state'] -eq 'TASK_STATE_FAILED' -and $text -match '(?s)api\.openai\.com.*\b401\b|invalid_api_key'
 }
 
 function Invoke-Mcp {
@@ -167,6 +189,8 @@ Invoke-Question 2 'atelet démarre sur Azure Linux et télécharge gVisor' {
 $monitors = @()
 $monitorError = $null
 $substrateIps = @()
+# Question 5 means nothing unless questions 3 and 4 produced traffic.
+$progress = @{ AgentReady = $false; CallsReturned = $false }
 try {
     $substrateIps = @(Get-SubstratePodIp)
     $monitors = @(foreach ($pod in Invoke-Kubectl @('--namespace', 'kube-system', 'get', 'pods', '--selector', 'k8s-app=cilium', '--output', 'name')) {
@@ -184,7 +208,8 @@ try {
         $card = Invoke-WithPortForward -Namespace kagent -Service kagent-controller -LocalPort 18083 -RemotePort 8083 -Action {
             (Invoke-WebRequest -Uri "http://127.0.0.1:18083$agentPath/.well-known/agent-card.json" -Headers @{ 'X-User-Id' = 'spike' } -TimeoutSec 60).Content
         }
-        @{ Ok = [bool]($card | ConvertFrom-Json -AsHashtable)['name']; Evidence = @($ready) + $card }
+        $progress.AgentReady = [bool]($card | ConvertFrom-Json -AsHashtable)['name']
+        @{ Ok = $progress.AgentReady; Evidence = @($ready) + $card }
     }
 
     Invoke-Question 4 "L'agent reprend après sa mise en veille" {
@@ -192,22 +217,31 @@ try {
             $sinceFirst = [Diagnostics.Stopwatch]::StartNew()
             $first = Send-AgentMessage -Text 'Bonjour'
             Start-Sleep -Seconds $IdleSeconds
-            $suspended = @(Get-SubstrateLog -Since $sinceFirst -Pattern 'FinalizeSuspended')
+            $checkpoints = @(Get-SubstrateLog -App atelet -Since $sinceFirst -Pattern 'Checkpoint timing breakdown')
 
             $sinceSecond = [Diagnostics.Stopwatch]::StartNew()
             $second = Send-AgentMessage -Text 'Encore' -ContextId $first['contextId']
-            $resumed = @(Get-SubstrateLog -Since $sinceSecond -Pattern 'Restoring from snapshot')
+            $progress.CallsReturned = $true
+            $restores = @(Get-SubstrateLog -App atelet -Since $sinceSecond -Pattern 'Restore timing breakdown')
 
-            # With the placeholder key both turns fail at the model. What counts is
-            # that the same conversation was suspended, restored, and ran a turn.
+            $failures = @(Get-SubstrateLog -App atelet -Since $sinceFirst -Pattern '(Checkpoint|Restore) timing breakdown.*"error\.type"')
+            $failures += @(Get-SubstrateLog -App ate-api-server -Since $sinceFirst -Pattern 'to crashed|crashing actor|actor crash|Cannot apply the snapshot state')
+
+            # The same actor must have been checkpointed, then restored, and both
+            # turns must have run in the same conversation.
+            $suspendedActors = @(Get-SucceededActor $checkpoints)
+            $resumedActors = @(Get-SucceededActor $restores | Where-Object { $_ -and $_ -in $suspendedActors })
             $sameConversation = $second['contextId'] -eq $first['contextId']
+            $turnsRan = (Test-ModelReached $first) -and (Test-ModelReached $second)
             @{
-                Ok       = $sameConversation -and $suspended.Count -gt 0 -and $resumed.Count -gt 0
+                Ok       = $sameConversation -and $turnsRan -and $resumedActors.Count -gt 0 -and $failures.Count -eq 0
                 Evidence = @(
                     "Appel 1 : $($first['status'] | ConvertTo-Json -Depth 10 -Compress)"
-                    "Veille après l'appel 1 : $($suspended.Count ? $suspended[-1] : 'aucune trace')"
+                    "Veille après l'appel 1 : $($checkpoints.Count ? $checkpoints[-1] : 'aucune trace')"
                     "Appel 2, $IdleSeconds s plus tard : $($second['status'] | ConvertTo-Json -Depth 10 -Compress)"
-                    "Reprise pendant l'appel 2 : $($resumed.Count ? $resumed[-1] : 'aucune trace')"
+                    "Reprise pendant l'appel 2 : $($restores.Count ? $restores[-1] : 'aucune trace')"
+                    "Même conversation : $($sameConversation ? 'oui' : 'non') ; modèle atteint par les deux appels : $($turnsRan ? 'oui' : 'non') ; même acteur mis en veille puis repris : $($resumedActors.Count ? 'oui' : 'non')"
+                    $failures | ForEach-Object { "Erreur Substrate : $_" }
                 )
             }
         }
@@ -227,9 +261,11 @@ Invoke-Question 5 'Cilium ne refuse aucun paquet Substrate pendant les questions
     $pattern = '(?<![\d.])(' + (($addresses | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?![\d.])'
     $drops = @($monitorLines | Where-Object { $_ -match '\bdrop\b' })
     $substrateDrops = @($drops | Where-Object { $_ -match $pattern })
+    $traffic = $progress.AgentReady -and $progress.CallsReturned
     @{
-        Ok       = $substrateDrops.Count -eq 0
-        Evidence = @("$($monitors.Count) nœuds surveillés, $($drops.Count) paquets refusés, dont $($substrateDrops.Count) pour Substrate") +
+        Ok       = $traffic -and $substrateDrops.Count -eq 0
+        Evidence = @($traffic ? @() : "Non concluant : les questions 3 et 4 n'ont pas produit tout le trafic attendu.") +
+        @("$($monitors.Count) nœuds surveillés, $($drops.Count) paquets refusés, dont $($substrateDrops.Count) pour Substrate") +
         ($substrateDrops | Select-Object -First 20)
     }
 }

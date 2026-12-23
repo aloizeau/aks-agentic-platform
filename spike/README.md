@@ -35,8 +35,8 @@ The scripts also accept `-Location` (default `swedencentral`) and `-Prefix` (def
 ## Choices made for the spike
 
 - **Placeholder model key.** `kagent install` refuses to run without `OPENAI_API_KEY` for its default provider. The script always passes `spike-placeholder`, even if a real key is set. Agent turns therefore end in `TASK_STATE_FAILED` with an authentication error from the model. That is expected.
-- **Question 4** does not need a model answer. It requires the same conversation to be suspended and then restored, and reads both events in the `ate-api-server` logs. kagent suspends the runtime when a turn ends, so the default wait between the two calls is 90 seconds. Change it with `-IdleSeconds`.
-- **Question 5** watches every Cilium agent, because `exec ds/cilium` would only see one of the two nodes. Only drops that involve the IP of a pod in `ate-system`, `kagent` or `podcertificate-controller-system` count.
+- **Question 4** does not need a model answer. `atelet` must report a successful checkpoint and then a successful restore of the same actor, with no Substrate failure in between, and both turns must reach OpenAI and get its 401 error. kagent suspends the runtime when a turn ends, so the default wait between the two calls is 90 seconds. Change it with `-IdleSeconds`.
+- **Question 5** watches every Cilium agent, because `exec ds/cilium` would only see one of the two nodes. The answer is NON ("Non concluant") when questions 3 and 4 did not produce traffic. Only drops that involve the IP of a pod in `ate-system`, `kagent` or `podcertificate-controller-system` count.
 - **The MCP gateway is a `ClusterIP`.** The default is a public load balancer, and the kagent API has no authentication in this install.
 
 ## Not verified before the first run
@@ -48,6 +48,7 @@ The scripts were tested with simulated tools only. Flags, fields, charts and log
 - The managed Cilium agent includes `cilium-dbg` and allows `kubectl exec`.
 - The KAITO version of the managed add-on serves `kaito.sh/v1beta1` and knows the `phi-4-mini-instruct` preset.
 - The turn that fails on the placeholder key still triggers the suspension.
+- The A2A status contains OpenAI's 401 error. If it hides it, question 4 answers NON: read the printed evidence and record `partiel`.
 
 ## When a question answers NON
 

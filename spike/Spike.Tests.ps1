@@ -207,8 +207,12 @@ Describe 'Test-Spike.ps1' {
         $fake.requests = [Collections.Generic.List[object]]::new()
         $fake.apiVersion = 'certificates.k8s.io/v1'
         $fake.agentReady = $true
-        $fake.suspendLog = '{"msg":"FinalizeSuspended store call durations"}'
-        $fake.resumeLog = '{"msg":"Actor has snapshot; Restoring from snapshot"}'
+        $fake.checkpointLog = '{"msg":"Checkpoint timing breakdown","ate.actor.uid":"actor-1"}'
+        $fake.restoreLog = '{"msg":"Restore timing breakdown","ate.actor.uid":"actor-1"}'
+        $fake.apiLog = '{"msg":"FinalizeSuspended store call durations"}', '{"msg":"Actor has snapshot; Restoring from snapshot"}'
+        $modelError = 'POST "https://api.openai.com/v1/responses": 401 Unauthorized'
+        $fake.turnErrors = @($modelError, $modelError)
+        $fake.sendFails = $false
         $fake.dropLog = 'Listening for events on 4 CPUs'
         $fake.monitorExited = $false
         $fake.tools = '[{"name":"list_agents"}]'
@@ -227,11 +231,11 @@ Describe 'Test-Spike.ps1' {
                     "podcertificaterequests   $($fake.apiVersion)   true   PodCertificateRequest"
                 }
                 'rollout status daemonset/atelet' { 'daemon set "atelet" successfully rolled out' }
-                'logs .*app=atelet' { '{"msg":"gVisor release download complete"}' }
+                'logs .*app=atelet' { '{"msg":"gVisor release download complete"}'; $fake.checkpointLog; $fake.restoreLog }
                 'wait .*agents' { if (-not $fake.agentReady) { Write-ExitCode 1 } }
                 'k8s-app=cilium' { 'pod/cilium-a'; 'pod/cilium-b' }
                 'podIP' { '10.244.0.7 10.244.1.8' }
-                'logs .*app=ate-api-server' { $fake.suspendLog; $fake.resumeLog }
+                'logs .*app=ate-api-server' { $fake.apiLog }
                 'dry-run=server' { 'workspace.kaito.sh/spike-workspace created (server dry run)' }
             }
         }
@@ -247,7 +251,12 @@ Describe 'Test-Spike.ps1' {
             $fake.requests.Add([pscustomobject]@{ Uri = "$Uri"; Body = $Body; Headers = $Headers })
             $content = switch -Regex ("$Uri $Body") {
                 'agent-card' { '{"name":"spike_agent"}' }
-                'SendMessage' { '{"jsonrpc":"2.0","id":"1","result":{"task":{"id":"t","contextId":"ctx-1","status":{"state":"TASK_STATE_FAILED"}}}}' }
+                'SendMessage' {
+                    if ($fake.sendFails) { throw 'A2A unavailable' }
+                    $turn = @($fake.requests | Where-Object { $_.Body -match 'SendMessage' }).Count - 1
+                    $status = @{ state = 'TASK_STATE_FAILED'; message = @{ parts = @(@{ text = $fake.turnErrors[$turn] }) } }
+                    @{ jsonrpc = '2.0'; id = '1'; result = @{ task = @{ id = 't'; contextId = 'ctx-1'; status = $status } } } | ConvertTo-Json -Depth 10
+                }
                 '"initialize"' { "event: message`ndata: {`"jsonrpc`":`"2.0`",`"id`":1,`"result`":{`"protocolVersion`":`"2025-03-26`"}}`n" }
                 'tools/list' { "event: message`ndata: {`"jsonrpc`":`"2.0`",`"id`":2,`"result`":{`"tools`":$($fake.tools)}}`n" }
             }
@@ -268,8 +277,8 @@ Describe 'Test-Spike.ps1' {
 
     It 'quotes the log lines that prove the suspension and the resumption' {
         $output = & $test -SubscriptionId $subscription
-        $output | Should -Contain "    Veille après l'appel 1 : $($fake.suspendLog)"
-        $output | Should -Contain "    Reprise pendant l'appel 2 : $($fake.resumeLog)"
+        $output | Should -Contain "    Veille après l'appel 1 : $($fake.checkpointLog)"
+        $output | Should -Contain "    Reprise pendant l'appel 2 : $($fake.restoreLog)"
     }
 
     It 'only ever targets the spike cluster' {
@@ -286,6 +295,7 @@ Describe 'Test-Spike.ps1' {
         $fake.agentReady = $false
         $verdicts = Get-Verdict (& $test -SubscriptionId $subscription)
         $verdicts[2] | Should -BeLike 'NON 3.*'
+        $verdicts[4] | Should -BeLike 'NON 5.*'
         $verdicts[5] | Should -BeLike 'OUI 6.*'
         $verdicts[6] | Should -BeLike 'OUI 7.*'
     }
@@ -301,10 +311,29 @@ Describe 'Test-Spike.ps1' {
     }
 
     It 'answers NON to question 4 without proof of <missing>' -ForEach @(
-        @{ missing = 'suspendLog' }, @{ missing = 'resumeLog' }
+        @{ missing = 'checkpointLog' }, @{ missing = 'restoreLog' }
     ) {
         $fake[$missing] = 'unrelated'
         (Get-Verdict (& $test -SubscriptionId $subscription))[3] | Should -BeLike 'NON 4.*'
+    }
+
+    It 'answers NON to question 4 when <case>, although both attempts are logged' -ForEach @(
+        @{ case = 'the restore failed'; key = 'restoreLog'; value = '{"msg":"Restore timing breakdown","ate.actor.uid":"actor-1","error.type":"Internal"}' }
+        @{ case = 'the checkpoint failed'; key = 'checkpointLog'; value = '{"msg":"Checkpoint timing breakdown","ate.actor.uid":"actor-1","error.type":"Internal"}' }
+        @{ case = 'another actor was restored'; key = 'restoreLog'; value = '{"msg":"Restore timing breakdown","ate.actor.uid":"actor-2"}' }
+        @{ case = 'the actor crashed'; key = 'apiLog'; value = '{"level":"ERROR","msg":"Setting Actor to crashed due to Atelet error"}' }
+        @{ case = 'the second turn never reached the model'; key = 'turnErrors'; value = @('api.openai.com: 401', 'The runtime crashed before this turn completed.') }
+    ) {
+        $fake[$key] = $value
+        (Get-Verdict (& $test -SubscriptionId $subscription))[3] | Should -BeLike 'NON 4.*'
+    }
+
+    It 'answers NON to question 5 when the A2A calls failed' {
+        $fake.sendFails = $true
+        $output = & $test -SubscriptionId $subscription
+        (Get-Verdict $output)[2] | Should -BeLike 'OUI 3.*'
+        (Get-Verdict $output)[4] | Should -BeLike 'NON 5.*'
+        "$output" | Should -Match 'Non concluant'
     }
 
     It 'watches every node, and answers NON to question 5 when a Substrate pod is dropped' {
