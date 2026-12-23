@@ -1,0 +1,217 @@
+# aks-agentic-platform — conception
+
+Date : 23 décembre 2026. Statut : à valider par Antoine.
+
+## Intention
+
+Dépôt compagnon du talk « Agents IA : du POC à la prod, sans perdre sa souveraineté » (Paris, 2 février 2027). Il illustre l'étape 3 (alternative sur AKS avec la stack Solo.io open source) et l'étape 5 (LLM local avec KAITO). Le deck ne prévoit pas de démo live : le dépôt doit avant tout être lisible, déployable et destructible par quelqu'un qui le découvre, et rester fidèle à la slide 12.
+
+Il remplace le dépôt de Genève (`agentic-ai-azure-and-beyond-geneve-2026`) pour ce talk. Les parties Azure en sont reprises ; tout ce qui touche à Solo.io est réécrit à partir des versions actuelles.
+
+## Objectifs
+
+- Tout se déploie avec Terraform, en deux phases, depuis un poste Windows (PowerShell).
+- Les utilisateurs entrent par LibreChat sur `events.shift-cloud.io`, avec connexion Entra ID.
+- Tous les appels aux modèles et aux outils MCP passent par agentgateway : identité, limites, traces, coût.
+- Deux familles de modèles derrière la gateway : Microsoft Foundry (sans clé) et un modèle local servi par KAITO.
+- Le sélecteur LibreChat montre les deux familles côte à côte, avec un suffixe qui dit où tourne le modèle.
+- Les agents kagent 1.x sont utilisables depuis LibreChat comme outils MCP.
+- Changer de fournisseur de modèle revient à changer une route (exemple : Scaleway).
+- Le GPU ne coûte que lorsqu'on l'allume.
+
+## Hors périmètre
+
+- Solo Enterprise, et toute licence.
+- Hub réseau, private endpoints généralisés (le deck les montre, le dépôt non : un seul réseau, Foundry et Key Vault en accès public protégés par Entra ID et RBAC). Seul PostgreSQL est privé.
+- Les démos A à E de Genève, l'onboarding d'équipes « Agent Ready », NeMo Guardrails, les slides.
+- La découverte Foundry / Copilot Studio d'agentregistry (elle exige un secret client).
+- Le pilotage de kagent par agentregistry (incompatible avec kagent 1.x, voir Contraintes).
+- `terraform apply` en CI.
+
+## Anti-objectifs
+
+- Une bascule silencieuse du modèle local vers Foundry : l'utilisateur doit pouvoir se fier au suffixe.
+- Un secret dans le dépôt, ou une interface exposée sans Entra ID devant.
+- Le nom d'un client, ou des données de salarié, même fictives.
+- Une ressource payante créée sans l'accord explicite d'Antoine.
+
+## Contraintes vérifiées (lecture des dépôts aux tags, 23 décembre 2026)
+
+| Brique | Version épinglée | Charts |
+|---|---|---|
+| AKS | Kubernetes 1.37, Azure Linux 3, Azure CNI overlay + Cilium | — |
+| KAITO | module géré AKS (0.6.0 sur 1.37) | — |
+| Gateway API | 1.7.0 (CRD à installer à part) | — |
+| agentgateway | 1.8.1 | `agentgateway-crds`, `agentgateway` (registre OCI à confirmer : `cr.agentgateway.dev/charts` ou `ghcr.io/agentgateway/charts`) |
+| kagent | 1.1.1 | `oci://ghcr.io/kagent-dev/kagent/helm/{kagent-crds,kagent}` |
+| Agent Substrate | 1.1.0 | `oci://ghcr.io/kagent-dev/substrate/helm/{substrate-crds,substrate-podcert,substrate-atelet,substrate}` |
+| agentregistry | 0.5.0 | `oci://ghcr.io/agentregistry-dev/agentregistry/charts/agentregistry` |
+
+- **kagent 1.x n'expose les agents qu'en A2A et par un point `/mcp`** (contrôleur, port 8083). Pas d'API compatible OpenAI.
+- **Substrate** : les pods workers exigent le niveau Pod Security `privileged` dans le namespace `kagent` (capacités SYS_ADMIN, NET_ADMIN, seccomp non confiné, hostPath). Chaque nœud télécharge gVisor depuis Google Cloud Storage : il faut cette sortie réseau. Les snapshots mémoire dépendent du CPU : tous les nœuds qui portent des agents ont la même taille de VM. Jamais testé avec Cilium ni Azure Linux.
+- **Installation kagent hors Helm** : cinq pools d'autorités de certification et un pool JWT (Secrets Kubernetes), une ConfigMap d'authentification de l'API Substrate (émetteur OIDC du cluster), et deux scripts SQL `psql` (rôles, utilisateurs, schémas).
+- **PostgreSQL** : une base, deux schémas (`kagent`, `substrate`), quatre utilisateurs à mot de passe. Pas d'authentification Entra côté kagent ni Substrate.
+- **Snapshots** : stockage S3 uniquement, pas Azure Blob. RustFS embarqué sur disque Azure.
+- **Interface kagent** : mode `insecure` par défaut. Le mode `trusted-proxy` fait confiance aux en-têtes d'oauth2-proxy sans vérifier la signature : il faut une NetworkPolicy.
+- **agentregistry** : aucune authentification, écriture anonyme possible. Catalogue seulement avec kagent 1.x.
+- **agentgateway** : pas de connexion navigateur Entra en mode Kubernetes ; pas de budget en dollars dans les CRD, seulement des limites de jetons avec clé CEL ; `/v1/models` servi par la gateway ; un modèle concret n'a qu'un fournisseur, donc aucune bascule sans `virtualModel` ; un Service sans endpoint renvoie 503 ; référence vers un autre namespace = `ReferenceGrant`.
+- **gpt-6.2-sol** : les appels d'outils ne sont disponibles que par l'API Responses. LibreChat et kagent utilisent Chat Completions.
+- **Famille GPT-6** : certains niveaux de quota exigent une demande préalable.
+
+## Approches
+
+**Organisation Terraform**
+
+1. *Une racine, deux phases (`deploy_platform`), manifestes Solo.io dans des charts Helm locaux* — retenue. Reprend la mécanique de Genève, garde tout dans l'état Terraform, évite `kubectl apply` en `local-exec` et le problème des CRD absentes au `plan`.
+2. *Deux racines et deux états (infra, plateforme)* — écartée : plus propre pour les providers, mais deux états à opérer pour une démo.
+3. *Terraform pour Azure, Flux pour le cluster* — écartée : sort du « tout en Terraform » demandé.
+
+**Agents kagent depuis LibreChat**
+
+1. *Outils MCP via la gateway* — retenue par Antoine. LibreChat → agentgateway (backend MCP) → `kagent-controller:8083/mcp`. À valider pendant l'essai (authentification de l'appelant côté kagent).
+2. *Pas de lien, agents pilotés depuis l'interface kagent* — repli si l'essai échoue.
+3. *Adaptateur A2A vers OpenAI* — écartée : code maison à maintenir.
+
+**Étapes kagent hors Helm**
+
+1. *Jobs Kubernetes dans le cluster* — retenue (choix par défaut, à confirmer). Les clés privées ne quittent pas le cluster ni n'entrent dans l'état.
+2. *Provider `tls` de Terraform* — écartée : clés dans l'état, JWKS malcommode à produire.
+3. *CLI `kagent install` en `local-exec`* — repli si aucune image ne fournit `kubectl-ate` / `ate-setup`.
+
+## Décisions d'Antoine
+
+- Éditions open source uniquement.
+- Zone `shift-cloud.io`, sous-domaine `events`, enregistrements A en « DNS only », certificats Let's Encrypt (HTTP-01).
+- Agents kagent exposés à LibreChat comme outils MCP.
+- Azure Database for PostgreSQL flexible server, accès privé, plus petite instance Burstable.
+- Secrets dans Key Vault, lus par identité managée avec RBAC au plus juste.
+- Nœuds Azure Linux, dernière version.
+- Nom du dépôt : `aks-agentic-platform`.
+- Trois modèles GPT dans LibreChat sous les alias `gpt-high`, `gpt-medium`, `gpt-light`.
+- Interfaces exposées derrière Entra ID : Grafana, kagent, agentregistry. Pas d'API publique.
+- Route Scaleway incluse, désactivée par défaut.
+- Phi-4-mini pour le chat local ; les agents utilisent Foundry.
+- GPU allumé à la demande.
+- Scripts PowerShell.
+- Pas de bascule silencieuse du modèle local.
+- Commits au nom d'Antoine LOIZEAU ; versions épinglées ; aucun `apply` sans accord.
+
+## Architecture
+
+### Azure (phase 1)
+
+- **Réseau** : un VNet `10.40.0.0/16`, sous-réseau AKS `10.40.0.0/20`, sous-réseau délégué PostgreSQL `10.40.16.0/28`, zone DNS privée PostgreSQL.
+- **AKS** : 1.37 épinglé (plus dans `ignore_changes`), Azure Linux 3, Cilium, OIDC et Workload Identity, module KAITO, tier Free si KAITO l'accepte (à vérifier, sinon Standard). Pool système : 3 × `Standard_D4as_v5`, variable (choix par défaut, à confirmer : Substrate et les agents ajoutent environ 2 vCPU de demandes).
+- **PostgreSQL flexible server** : `B_Standard_B1ms`, version 17, accès privé. Administrateur Entra uniquement (une identité managée dédiée au Job de préparation) ; l'authentification par mot de passe reste active pour les quatre utilisateurs kagent/Substrate et celui d'agentregistry. Bases : `kagent`, `agentregistry`.
+- **Key Vault** : mode RBAC, accès public. Valeurs générées par des ressources `ephemeral` et écrites en attributs write-only, donc absentes de l'état (Terraform ≥ 1.11).
+- **Foundry** : module `ai` de Genève, authentification locale désactivée.
+- **ACR, IP publique statique, Log Analytics** : repris de Genève.
+- **Entra ID** : application API de la gateway (scope `agents.invoke`), application LibreChat, application « portail » pour oauth2-proxy.
+- **Cloudflare** : `events` et `*.events` en A, non proxifiés.
+- **Budget** : `azurerm_consumption_budget_resource_group` avec alerte par e-mail, montant en variable.
+
+### Secrets
+
+| Secret | Origine | Où il vit |
+|---|---|---|
+| 4 mots de passe PostgreSQL kagent/Substrate, 1 agentregistry | générés par Terraform (éphémères) | Key Vault |
+| Clés RustFS, secrets de cookie oauth2-proxy, clés LibreChat (CREDS, JWT, Meili) | générés par Terraform (éphémères) | Key Vault |
+| Secret client Entra de LibreChat | `azuread_application_password` | Key Vault, et état Terraform (inévitable) |
+| Clé d'API Scaleway | saisie par Antoine (`az keyvault secret set`) | Key Vault |
+| Pools d'AC et JWT de Substrate | générés par un Job dans le cluster | Secrets Kubernetes seulement |
+
+- oauth2-proxy s'authentifie auprès d'Entra par identité fédérée (Workload Identity), sans secret client, si la version épinglée le permet ; sinon secret dans Key Vault.
+- Synchronisation vers le cluster par External Secrets Operator (chart épinglé) : un `SecretStore` par namespace, une identité managée par namespace, rôle `Key Vault Secrets User` attribué secret par secret.
+- L'état distant est dans un compte de stockage en authentification Entra (script `bootstrap-state` de Genève).
+
+### Cluster (phase 2)
+
+Ordre des releases Helm, chacune épinglée :
+
+1. cert-manager, External Secrets Operator, kube-prometheus-stack.
+2. CRD Gateway API (chart local), `agentgateway-crds`, `agentgateway`.
+3. Chart local `gateway` : Gateway interne (écouteur modèles + MCP), Gateway publique (80/443), `AgentgatewayParameters` (Workload Identity, catalogue de prix), policies, `ClusterIssuer`.
+4. Chart local `models` : un `AgentgatewayModel` par modèle.
+5. `kagent-crds`, `substrate-crds`, chart local `kagent-bootstrap` (namespaces, Jobs AC/JWT, Job SQL), `substrate-podcert`, `substrate-atelet`, `substrate`, `kagent`.
+6. Chart local `agents` : `Harness`, `ModelConfig`, `RemoteMCPServer`, un ou deux `AgentTemplate` + `Agent` d'exemple, backend MCP vers kagent.
+7. LibreChat, oauth2-proxy (un par interface), agentregistry + Job d'alimentation du catalogue.
+8. Chart local `local-model` (Workspace KAITO, NetworkPolicy, PodMonitor), seulement si `gpu_enabled`.
+
+### Modèles
+
+| Nom vu dans LibreChat | Modèle | Déploiement |
+|---|---|---|
+| `gpt-high (foundry)` | `gpt-6.2-sol` | GlobalStandard |
+| `gpt-medium (foundry)` | `gpt-6.1-terra` | DataZoneStandard si disponible |
+| `gpt-light (foundry)` | `gpt-6-luna` | DataZoneStandard si disponible |
+| `Phi-4-mini (local GPU)` | `phi-4-mini-instruct` (vLLM, KAITO) | nœud `Standard_NV36ads_A10_v5` |
+| `<modèle> (scaleway)` | à choisir, désactivé par défaut | API Scaleway, Paris |
+
+- Les alias découplent LibreChat de la version : changer de modèle, c'est changer une ligne de variable.
+- Repli si le quota GPT-6 manque : `gpt-5.6-sol` / `-terra` / `-luna`, par la même variable.
+- Si la gateway refuse un nom avec espace et parenthèses, les identifiants deviennent `gpt-high-foundry`, etc.
+- LibreChat : un seul endpoint personnalisé vers `/v1` de la gateway, liste des modèles lue sur `/v1/models`, jeton Entra de l'utilisateur transmis.
+- Les agents kagent utilisent `gpt-medium` (les outils de `gpt-6.2-sol` exigent l'API Responses).
+- Nœud GPU arrêté : la gateway renvoie 503 ; une `directResponse` conditionnelle donne un message clair si elle fonctionne, sinon le 503 reste.
+- Prix : le catalogue intégré est complété par une ConfigMap pour GPT-6 et pour le modèle local (coût horaire du GPU ramené au jeton, ou zéro avec mention dans le tableau de bord).
+
+### Identité et limites
+
+- La gateway valide le jeton Entra (JWKS distant, audience de l'application API).
+- Limite de jetons par utilisateur (`jwt.sub`) sur l'écouteur des modèles ; valeurs en variables.
+- Les agents kagent appellent la gateway avec le jeton de leur ServiceAccount ; limite par agent.
+- Métriques : attribut `user` ajouté (e-mail du jeton), option désactivable pour la cardinalité.
+
+### Exposition
+
+| Hôte | Cible | Protection |
+|---|---|---|
+| `events.shift-cloud.io` | LibreChat | connexion Entra native de LibreChat |
+| `grafana.events.shift-cloud.io` | oauth2-proxy → Grafana | Entra, `auth.proxy` |
+| `kagent.events.shift-cloud.io` | oauth2-proxy → interface kagent | Entra, mode `trusted-proxy` |
+| `registry.events.shift-cloud.io` | oauth2-proxy → agentregistry | Entra |
+
+NetworkPolicies : Grafana, kagent (interface et contrôleur) et agentregistry n'acceptent que leur oauth2-proxy, la gateway et Prometheus. Les applications Entra exigent une affectation d'utilisateur.
+
+### GPU à la demande et arrêt
+
+- `gpu-start.ps1` : passe `gpu_enabled=true` et applique ; attend le Workspace.
+- `gpu-stop.ps1` : supprime le Workspace, puis le pool de nœuds GPU (KAITO ne le fait pas).
+- `stop.ps1` / `start.ps1` : arrêt du GPU, puis `az aks stop` et arrêt de PostgreSQL ; l'inverse au démarrage.
+- `preflight.ps1` : outils, quotas vCPU et GPU, quota et région des modèles GPT-6, disponibilité de 1.37, API `certificates.k8s.io/v1`.
+- `deploy.ps1`, `destroy.ps1`, `bootstrap-state.ps1` : repris de Genève et simplifiés.
+
+### Observabilité
+
+- Scrape des proxies agentgateway (PodMonitor du chart), de vLLM et de kagent.
+- Deux tableaux de bord Grafana refaits sur les métriques 1.8 : usage et coût par modèle, famille et utilisateur ; appels MCP et agents.
+- Traces OTel de la gateway et de kagent vers un collecteur, si le temps le permet (laissé au constructeur).
+
+## Déroulé
+
+0. **Essai jetable Substrate** dans l'abonnement MCT d'Antoine, lancé par lui avec un script fourni : AKS 1.37, Azure Linux 3, Cilium, un pool. Il doit répondre à : les API de certificats sont-elles servies ; atelet télécharge-t-il gVisor ; un agent démarre-t-il et reprend-il après mise en veille ; Cilium bloque-t-il le trafic Substrate ; kagent `/mcp` est-il appelable à travers agentgateway ; KAITO accepte-t-il le tier Free. Le résultat peut modifier cette conception.
+1. Phase 1 Azure, validée par `terraform validate` et un `plan`.
+2. Gateway, modèles, LibreChat.
+3. kagent et agents.
+4. agentregistry, tableaux de bord, scripts GPU.
+5. README (anglais, comme à Genève — choix par défaut, à confirmer), schémas, `SECURITY.md`.
+
+Chaque étape après la 0 se termine par un `plan` relu par Antoine avant tout `apply`.
+
+## Vérification
+
+- CI GitHub Actions, sans accès Azure : `terraform fmt -check`, `terraform validate`, `tflint`, `helm lint` et `helm template | kubeconform` sur les charts locaux avec les schémas des CRD épinglées.
+- Fichier `.terraform.lock.hcl` versionné (il ne l'était pas à Genève).
+- Liste de contrôle manuelle après déploiement dans le README.
+
+## Laissé au constructeur
+
+- Découpage exact des fichiers Terraform et des charts locaux.
+- Images des Jobs (AC, SQL, alimentation du catalogue).
+- Version précise de chaque chart non Solo.io (dernière stable au moment d'écrire, épinglée).
+- Contenu des agents d'exemple et du catalogue agentregistry (génériques, sans donnée personnelle).
+- Mise en forme des tableaux de bord.
+
+## Après le dépôt
+
+Le deck renvoie encore à Genève (slide 13, QR code, sources). La slide 12 dit « LibreChat appelle les agents kagent » : à reformuler en « comme outils ». Les slides kagent décrivent la 0.10.
