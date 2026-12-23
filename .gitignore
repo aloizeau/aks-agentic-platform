@@ -1,0 +1,19 @@
+# Terraform
+.terraform/
+.terraform.lock.hcl.bak
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+terraform/terraform.tfvars
+terraform/backend.hcl
+terraform/.generated/
+
+# Secrets and local files
+*.pem
+*.key
+.env
+.env.*
+
+# Local working files
+.superpowers/
