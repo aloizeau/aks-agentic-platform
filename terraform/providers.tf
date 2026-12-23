@@ -5,9 +5,10 @@ provider "azurerm" {
   # The state storage account is accessed with Entra ID, never with its keys.
   storage_use_azuread = true
 
-  # The provider registers its core set of resource providers, also during a
-  # plan. deploy.ps1 registers the other ones the platform needs.
-  resource_provider_registrations = "core"
+  # Terraform registers no resource provider, so a plan has no side effect on
+  # the subscription. scripts/preflight.ps1 reports the missing ones, and
+  # scripts/deploy.ps1 registers them after the owner confirms.
+  resource_provider_registrations = "none"
 
   features {
     cognitive_account {

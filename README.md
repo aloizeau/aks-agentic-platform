@@ -72,7 +72,7 @@ az account set --subscription <subscription-id>
 ./scripts/deploy.ps1 -SubscriptionId <subscription-id>            # plan, confirm, apply
 ```
 
-Any plan, `-WhatIf` included, lets the `azurerm` provider register its core set of resource providers in the subscription. `deploy.ps1` registers the other ones the platform needs after you confirm.
+Terraform registers no resource provider, so a plan changes nothing in the subscription: `deploy.ps1` registers the missing ones after you confirm. If you run `terraform apply` by hand instead, first register the providers listed in `$script:requiredProviders` in [scripts/Common.psm1](scripts/Common.psm1) with `az provider register --namespace <namespace> --wait`.
 
 **A first apply may fail with 403 on Key Vault secret writes**, despite the built-in 90 second wait for role propagation. Running `deploy.ps1` again is safe.
 

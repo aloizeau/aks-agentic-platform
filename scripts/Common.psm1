@@ -14,7 +14,7 @@ $script:terraformDirectory = Join-Path $PSScriptRoot '..' 'terraform'
 $script:hiddenValues = @{}
 $script:subscriptionId = $null
 
-# Terraform only registers the core set (terraform/providers.tf): preflight.ps1
+# Terraform does not register them (terraform/providers.tf): preflight.ps1
 # reports the missing ones and deploy.ps1 registers them.
 $script:requiredProviders = @(
     'Microsoft.Compute'
