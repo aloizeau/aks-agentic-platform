@@ -189,7 +189,7 @@ NetworkPolicies : Grafana, kagent (interface et contrôleur) et agentregistry n'
 
 ## Déroulé
 
-0. **Essai jetable Substrate** dans l'abonnement MCT d'Antoine, lancé par lui avec un script fourni : AKS 1.37, Azure Linux 3, Cilium, un pool. Il doit répondre à : les API de certificats sont-elles servies ; atelet télécharge-t-il gVisor ; un agent démarre-t-il et reprend-il après mise en veille ; Cilium bloque-t-il le trafic Substrate ; kagent `/mcp` est-il appelable à travers agentgateway ; KAITO accepte-t-il le tier Free. Le résultat peut modifier cette conception.
+0. **Essai jetable Substrate** dans l'abonnement MCT d'Antoine, lancé par lui avec un script fourni : AKS 1.37, Azure Linux 3, Cilium, un pool. Il doit répondre à : les API de certificats sont-elles servies ; atelet télécharge-t-il gVisor ; un agent démarre-t-il et reprend-il après mise en veille ; Cilium bloque-t-il le trafic Substrate ; kagent `/mcp` est-il appelable à travers agentgateway ; KAITO accepte-t-il le tier Free. Le résultat peut modifier cette conception. Si Substrate ne fonctionne pas sur Azure Linux 3 avec Cilium, l'ordre de repli est (choix par défaut, à confirmer) : d'abord un pool de nœuds Ubuntu 24.04 réservé aux agents, Cilium conservé ; si cela échoue encore, retour vers Antoine avant de toucher au réseau ou à la version de kagent.
 1. Phase 1 Azure, validée par `terraform validate` et un `plan`.
 2. Gateway, modèles, LibreChat.
 3. kagent et agents.
@@ -203,6 +203,10 @@ Chaque étape après la 0 se termine par un `plan` relu par Antoine avant tout `
 - CI GitHub Actions, sans accès Azure : `terraform fmt -check`, `terraform validate`, `tflint`, `helm lint` et `helm template | kubeconform` sur les charts locaux avec les schémas des CRD épinglées.
 - Fichier `.terraform.lock.hcl` versionné (il ne l'était pas à Genève).
 - Liste de contrôle manuelle après déploiement dans le README.
+
+## Portabilité (choix par défaut, à confirmer)
+
+La zone DNS et le sous-domaine sont des variables, comme à Genève ; Cloudflare reste le seul fournisseur DNS pris en charge. Le jeton `CLOUDFLARE_API_TOKEN` (Zone:Read, DNS:Edit) n'existe que dans l'environnement du poste qui déploie : ni dans le dépôt, ni dans Key Vault, ni dans les fichiers de variables.
 
 ## Laissé au constructeur
 
