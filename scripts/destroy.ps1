@@ -1,4 +1,6 @@
-﻿<#
+﻿#Requires -Version 7.0
+
+<#
 .SYNOPSIS
 Destroys the platform. The Terraform state group, rg-<Prefix>-tfstate, is kept.
 
@@ -60,7 +62,8 @@ try {
         throw "Nom différent : rien n'a été détruit."
     }
 
-    Invoke-Terraform -Arguments (@('destroy', '-input=false', '-auto-approve') + $variables) -Show
+    # The saved plan: exactly what was checked and shown, nothing recomputed.
+    Invoke-Terraform -Arguments 'apply', '-input=false', $planFile -Show
     Write-Information "Plateforme détruite. L'état reste dans rg-$Prefix-tfstate." -InformationAction Continue
 } catch {
     Write-Information 'Si le cluster ou PostgreSQL sont arrêtés, lancez start.ps1 puis relancez ce script.' -InformationAction Continue

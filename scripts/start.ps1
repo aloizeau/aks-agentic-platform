@@ -1,4 +1,6 @@
-﻿<#
+﻿#Requires -Version 7.0
+
+<#
 .SYNOPSIS
 Starts the PostgreSQL server then the cluster, and waits for the nodes.
 

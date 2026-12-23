@@ -1,4 +1,6 @@
-﻿<#
+﻿#Requires -Version 7.0
+
+<#
 .SYNOPSIS
 Checks, without changing anything, that the workstation and the subscription can take the platform.
 
@@ -51,8 +53,10 @@ function Get-ModelDeployment {
     foreach ($source in $sources) {
         $path = Join-Path $directory $source.File
         if (-not (Test-Path $path)) { continue }
+        # Windows line endings would hide the end of a line from the next pattern.
+        $text = (Get-Content -Raw $path) -replace '\r\n?', "`n"
         # Comments go first: a commented fallback is not an override.
-        $text = (Get-Content -Raw $path) -replace '(?m)(#|//)[^"\r\n]*(?:"[^"\r\n]*"[^"\r\n]*)*$', ''
+        $text = $text -replace '(?m)(#|//)[^"\r\n]*(?:"[^"\r\n]*"[^"\r\n]*)*$', ''
         $start = [regex]::Match($text, $source.Start)
         if (-not $start.Success) { continue }
 

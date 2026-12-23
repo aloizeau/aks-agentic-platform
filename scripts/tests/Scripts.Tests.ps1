@@ -106,6 +106,7 @@ Describe 'Scripts' {
             $line = "terraform $args"
             $fake.calls.Add($line)
             if ($line -match $fake.failOn) { Write-ExitCode 1; return $fake.failText }
+            if ($line -match '-out=(\S+)') { Set-Content -Path (Join-Path $terraformDir $Matches[1]) -Value 'plan' }
             switch -Regex ($line) {
                 ' version -json' { return '{"terraform_version":"1.14.3"}' }
                 ' show -json' { return $fake.plan }
@@ -151,6 +152,47 @@ Describe 'Scripts' {
         }
     }
 
+    Context 'Pinned subscription' {
+        It 'keeps every later az call on the confirmed subscription' {
+            $null = Confirm-Subscription -SubscriptionId $subscription
+            Invoke-Az group list
+            $null = Get-AzJson aks show --name x
+            $null = Get-AzJson ad signed-in-user show
+            $null = Confirm-Subscription -SubscriptionId $subscription
+
+            $fake.calls -match 'group list' | Should -Be "az group list --subscription $subscription"
+            $fake.calls -match 'aks show' | Should -BeLike "* --subscription $subscription --output json"
+            # Directory commands have no such option, and the check itself must see the current one.
+            $fake.calls -match '^az (ad|account) ' | Where-Object { $_ -match '--subscription' } | Should -BeNullOrEmpty
+        }
+
+        It 'pins every <script> call that reaches the subscription' -ForEach @(
+            @{ script = 'deploy.ps1' }, @{ script = 'stop.ps1' }, @{ script = 'start.ps1' }
+            @{ script = 'preflight.ps1' }, @{ script = 'bootstrap-state.ps1' }
+        ) {
+            $fake.registered = @()
+            $fake.aksPower = if ($script -eq 'start.ps1') { 'Stopped' } else { 'Running' }
+            $parameters = @{ SubscriptionId = $subscription; Confirm = $false }
+            if ($script -eq 'preflight.ps1') { $parameters.Remove('Confirm') }
+            & (Join-Path $scripts $script) @parameters
+            Remove-Item -Path (Join-Path $terraformDir 'backend.hcl') -ErrorAction Ignore
+
+            $calls = @($fake.calls -match '^az ' -notmatch '^az (account|ad) ')
+            $calls | Should -Not -BeNullOrEmpty
+            $calls -notmatch "--subscription $subscription" | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Every script' {
+        It '<name> requires PowerShell 7' -ForEach @(
+            foreach ($file in 'Common.psm1', 'bootstrap-state.ps1', 'preflight.ps1', 'deploy.ps1', 'destroy.ps1', 'stop.ps1', 'start.ps1') {
+                @{ name = $file }
+            }
+        ) {
+            Get-Content -Path (Join-Path $scripts $name) | Should -Contain '#Requires -Version 7.0'
+        }
+    }
+
     Context 'deploy.ps1' {
         BeforeAll { $script:deploy = Join-Path $scripts 'deploy.ps1' }
 
@@ -175,7 +217,7 @@ Describe 'Scripts' {
             $plan = $fake.calls -match ' plan '
             $plan | Should -BeLike "*-var subscription_id=$subscription*"
             $plan | Should -BeLike '*-var deploy_platform=false*'
-            $register = $fake.calls.IndexOf('az provider register --namespace Microsoft.KeyVault --wait')
+            $register = $fake.calls.IndexOf("az provider register --namespace Microsoft.KeyVault --wait --subscription $subscription")
             $apply = $fake.calls.FindIndex({ param($c) $c -like 'terraform * apply *deploy.tfplan' })
             $register | Should -BeGreaterThan -1
             $apply | Should -BeGreaterThan $register
@@ -200,6 +242,24 @@ Describe 'Scripts' {
             $fake.calls -match ' apply ' | Should -BeNullOrEmpty
         }
 
+        It 'refuses to delete a resource whose <key> points outside the prefix' -ForEach @(
+            @{ key = 'id' }, @{ key = 'parent_id' }, @{ key = 'scope' }
+        ) {
+            $before = @{ $key = '/subscriptions/x/resourcegroups/rg-siteweb/providers/Microsoft.Web/sites/www' }
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'azapi_resource' @('delete') $before $null)
+            { & $deploy -SubscriptionId $subscription -AllowDestroy -Confirm:$false } | Should -Throw '*rg-siteweb*'
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+        }
+
+        It 'accepts ids in both platform groups and outside any group' {
+            $fake.plan = ConvertTo-Plan @(
+                ConvertTo-Change 'azapi_resource' @('update') @{ id = '/subscriptions/x/resourceGroups/rg-agtevt/providers/a/b/c' } @{ parent_id = '/subscriptions/x/resourceGroups/rg-agtevt-nodes' }
+                ConvertTo-Change 'azurerm_role_assignment' @('create') $null @{ scope = '/subscriptions/x' }
+            )
+            & $deploy -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match ' apply ' | Should -HaveCount 1
+        }
+
         It 'says that running again is safe after a failed apply' {
             $fake.failOn = ' apply '
             { & $deploy -SubscriptionId $subscription -Confirm:$false } | Should -Throw
@@ -216,34 +276,37 @@ Describe 'Scripts' {
             Mock Read-Host { $fake.typed }
         }
 
-        It 'destroys after the group name is typed again' {
+        It 'applies the plan it checked, then deletes it' {
             & $destroy -SubscriptionId $subscription -Confirm:$false
-            $fake.calls -match ' destroy ' | Should -BeLike "*-auto-approve*-var subscription_id=$subscription*"
+            $fake.calls -match ' plan ' | Should -BeLike "*-destroy*-out=destroy.tfplan*-var subscription_id=$subscription*"
+            $fake.calls -match ' apply ' | Should -BeLike 'terraform -chdir=* apply -input=false destroy.tfplan'
+            $fake.calls -match ' destroy ' | Should -BeNullOrEmpty
+            Join-Path $terraformDir 'destroy.tfplan' | Should -Not -Exist
             $fake.calls -match 'group delete' | Should -BeNullOrEmpty
         }
 
         It 'stops when the typed name differs' {
             $fake.typed = 'rg-agtev'
             { & $destroy -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*rien n''a été détruit*'
-            $fake.calls -match ' destroy ' | Should -BeNullOrEmpty
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
         }
 
         It 'destroys nothing under -WhatIf' {
             & $destroy -SubscriptionId $subscription -WhatIf
-            $fake.calls -match ' destroy ' | Should -BeNullOrEmpty
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
             Should -Invoke Read-Host -Times 0
         }
 
         It 'refuses a state whose resource group is outside the prefix' {
             $fake.rgOutput = 'rg-siteweb'
             { & $destroy -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*rg-siteweb*'
-            $fake.calls -match ' destroy ' | Should -BeNullOrEmpty
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
         }
 
         It 'assumes rg-<prefix> when the state has no output left' {
             $fake.rgOutput = 'Warning: No outputs found'
             & $destroy -SubscriptionId $subscription -Confirm:$false
-            $fake.calls -match ' destroy ' | Should -HaveCount 1
+            $fake.calls -match ' apply ' | Should -HaveCount 1
         }
 
         It 'throws before any terraform call on another subscription' {
@@ -264,8 +327,8 @@ Describe 'Scripts' {
         It 'stops the cluster then PostgreSQL and says what is still billed' {
             & $stop -SubscriptionId $subscription -Confirm:$false
             $stopped = @($fake.calls -match ' stop ')
-            $stopped[0] | Should -Be 'az aks stop --resource-group rg-agtevt --name aks-agtevt'
-            $stopped[1] | Should -Be 'az postgres flexible-server stop --resource-group rg-agtevt --name psql-agtevt'
+            $stopped[0] | Should -Be "az aks stop --resource-group rg-agtevt --name aks-agtevt --subscription $subscription"
+            $stopped[1] | Should -Be "az postgres flexible-server stop --resource-group rg-agtevt --name psql-agtevt --subscription $subscription"
             $fake.messages -join "`n" | Should -Match '7 jours'
             $fake.messages -join "`n" | Should -Match 'IP publique'
         }
@@ -292,7 +355,7 @@ Describe 'Scripts' {
             $fake.failOn = 'flexible-server start'
             $fake.failText = 'The server is already started.'
             & $startScript -SubscriptionId $subscription -Confirm:$false
-            $fake.calls | Should -Contain 'az aks start --resource-group rg-agtevt --name aks-agtevt'
+            $fake.calls | Should -Contain "az aks start --resource-group rg-agtevt --name aks-agtevt --subscription $subscription"
             $fake.calls[-1] | Should -BeLike 'kubectl --context aks-agtevt-admin wait --for=condition=Ready nodes --all*'
         }
 
@@ -364,6 +427,26 @@ Describe 'Scripts' {
             & $preflight -SubscriptionId $subscription
             $LASTEXITCODE | Should -Be 0
             $fake.messages -join "`n" | Should -Match 'Microsoft\.KeyVault'
+        }
+
+        It 'ignores comments in a file with Windows line endings' {
+            $tfvars = @'
+# model_deployments = {}
+model_deployments = {
+  gpt-high = {
+    alias         = "gpt-high"
+    model_name    = "gpt-absent"
+    # model_name  = "gpt-6-sol"
+    model_version = "2026-09-22"
+    sku_name      = "GlobalStandard" // GlobalStandard only
+    capacity      = 50 # thousands of tokens per minute
+  }
+}
+'@
+            [IO.File]::WriteAllText((Join-Path $terraformDir 'terraform.tfvars'), ($tfvars -replace '\r?\n', "`r`n"))
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            $fake.messages -join "`n" | Should -Match 'gpt-absent 2026-09-22 \(GlobalStandard\)'
         }
 
         It 'checks the models overridden in terraform.tfvars' {

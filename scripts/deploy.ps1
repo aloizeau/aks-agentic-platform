@@ -1,4 +1,6 @@
-﻿<#
+﻿#Requires -Version 7.0
+
+<#
 .SYNOPSIS
 Plans phase 1 of the platform, shows it, and applies it after confirmation.
 

@@ -1,4 +1,6 @@
-﻿# Shared functions of the operating scripts. Every external tool goes through a
+﻿#Requires -Version 7.0
+
+# Shared functions of the operating scripts. Every external tool goes through a
 # wrapper here, so that the tests can replace it.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -7,8 +9,10 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 $script:terraformDirectory = Join-Path $PSScriptRoot '..' 'terraform'
 
-# Filled by Confirm-Subscription: values replaced in everything displayed.
+# Filled by Confirm-Subscription: values replaced in everything displayed, and
+# the subscription every later az call is pinned to.
 $script:hiddenValues = @{}
+$script:subscriptionId = $null
 
 # Terraform does not register them (azurerm 5): preflight.ps1 reports them and
 # deploy.ps1 registers the missing ones.
@@ -60,8 +64,18 @@ function Invoke-External {
     if (-not $Show) { $output }
 }
 
+# An 'az account set' in another terminal must not redirect a later command.
+# 'az ad' reads the directory and has no --subscription option.
+function Add-Subscription([object[]]$Arguments) {
+    if ($script:subscriptionId -and $Arguments[0] -ne 'ad') {
+        $Arguments + @('--subscription', $script:subscriptionId)
+    } else {
+        $Arguments
+    }
+}
+
 # No parameter block: every argument, dashes included, goes to the tool.
-function Invoke-Az { Invoke-External -Tool az -Arguments $args }
+function Invoke-Az { Invoke-External -Tool az -Arguments (Add-Subscription $args) }
 
 function Invoke-Kubectl { Invoke-External -Tool kubectl -Arguments $args -Show }
 
@@ -74,19 +88,22 @@ function Invoke-Terraform {
 
 # Returns the JSON answer of az as objects (hashtables).
 function Get-AzJson {
-    $text = (Invoke-External -Tool az -Arguments ($args + @('--output', 'json'))) -join "`n"
+    $text = (Invoke-External -Tool az -Arguments (@(Add-Subscription $args) + @('--output', 'json'))) -join "`n"
     if ($text.Trim()) { ConvertFrom-Json -InputObject $text -AsHashtable }
 }
 
 function Confirm-Subscription {
     param([Parameter(Mandatory)][string]$SubscriptionId)
 
+    # The check reads the current subscription, not the one of an earlier call.
+    $script:subscriptionId = $null
     $account = Get-AzJson account show
     if ($account['id'] -ne $SubscriptionId) {
         throw "L'abonnement courant est « $($account['name']) », pas celui passé à -SubscriptionId. Lancez : az account set --subscription <SubscriptionId>"
     }
     $script:hiddenValues[$account['id']] = '<abonnement>'
     $script:hiddenValues[$account['tenantId']] = '<tenant>'
+    $script:subscriptionId = $account['id']
     [pscustomobject]@{ Name = $account['name']; Id = $account['id']; TenantId = $account['tenantId'] }
 }
 
@@ -125,6 +142,10 @@ function Get-PlanChange {
         foreach ($side in $resource['change']['before'], $resource['change']['after']) {
             if ($null -eq $side) { continue }
             if ($side['resource_group_name']) { Assert-ResourceGroupOwned $side['resource_group_name'] $Prefix }
+            # Some resources name their group only inside another identifier.
+            foreach ($key in 'id', 'parent_id', 'scope') {
+                if ("$($side[$key])" -match '/resourceGroups/([^/]+)') { Assert-ResourceGroupOwned $Matches[1] $Prefix }
+            }
             if ($resource['type'] -eq 'azurerm_resource_group' -and $side['name']) {
                 Assert-ResourceGroupOwned $side['name'] $Prefix
             }

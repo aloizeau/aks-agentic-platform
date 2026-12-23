@@ -1,4 +1,6 @@
-﻿<#
+﻿#Requires -Version 7.0
+
+<#
 .SYNOPSIS
 Creates, once, the storage account of the Terraform state and writes terraform/backend.hcl.
 

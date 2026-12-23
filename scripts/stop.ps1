@@ -1,4 +1,6 @@
-﻿<#
+﻿#Requires -Version 7.0
+
+<#
 .SYNOPSIS
 Stops the cluster and the PostgreSQL server to reduce costs. Nothing is deleted.
 
