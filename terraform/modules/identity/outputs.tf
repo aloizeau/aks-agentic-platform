@@ -31,7 +31,7 @@ output "gateway_api_audience" {
 
 output "gateway_scope" {
   description = "Scope LibreChat requests."
-  value       = "api://${azuread_application.gateway_api.client_id}/agents.invoke"
+  value       = "api://${azuread_application.gateway_api.client_id}/${local.agents_scope}"
 }
 
 output "librechat_client_id" {

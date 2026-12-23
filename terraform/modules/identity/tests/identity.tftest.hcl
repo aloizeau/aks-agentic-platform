@@ -10,6 +10,12 @@ override_data {
   }
 }
 
+override_data {
+  target          = data.azuread_service_principal.msgraph
+  override_during = plan
+  values          = { object_id = "99999999-0000-0000-0000-000000000003" }
+}
+
 # Client and object IDs are computed, so unknown at plan: give each app its own,
 # so that redirects, permissions and assignments can be told apart.
 override_resource {
@@ -212,6 +218,67 @@ run "one_assignment_per_principal_and_app" {
   }
 }
 
+# Assignment is required on the apps, so users cannot consent for themselves.
+run "tenant_wide_consent" {
+  command = plan
+
+  assert {
+    condition = (
+      azuread_service_principal_delegated_permission_grant.librechat_gateway.service_principal_object_id == "bbbbbbbb-0000-0000-0000-000000000003" &&
+      azuread_service_principal_delegated_permission_grant.librechat_gateway.resource_service_principal_object_id == "aaaaaaaa-0000-0000-0000-000000000003" &&
+      azuread_service_principal_delegated_permission_grant.librechat_gateway.claim_values == toset(["agents.invoke"])
+    )
+    error_message = "LibreChat must be granted agents.invoke on the gateway API."
+  }
+  assert {
+    condition = (
+      azuread_service_principal_delegated_permission_grant.librechat_graph.service_principal_object_id == "bbbbbbbb-0000-0000-0000-000000000003" &&
+      azuread_service_principal_delegated_permission_grant.librechat_graph.resource_service_principal_object_id == "99999999-0000-0000-0000-000000000003" &&
+      azuread_service_principal_delegated_permission_grant.librechat_graph.claim_values == toset(["openid", "profile", "email", "offline_access"])
+    )
+    error_message = "LibreChat must be granted the Graph scopes it requests."
+  }
+  assert {
+    condition = (
+      length(azuread_service_principal_delegated_permission_grant.portal_graph) == 1 &&
+      azuread_service_principal_delegated_permission_grant.portal_graph[0].service_principal_object_id == "cccccccc-0000-0000-0000-000000000003" &&
+      azuread_service_principal_delegated_permission_grant.portal_graph[0].resource_service_principal_object_id == "99999999-0000-0000-0000-000000000003" &&
+      azuread_service_principal_delegated_permission_grant.portal_graph[0].claim_values == toset(["openid", "profile", "email"])
+    )
+    error_message = "The portal must be granted the Graph scopes it requests."
+  }
+  # Tenant wide: a grant for one user would leave the others locked out.
+  assert {
+    condition = alltrue([
+      for g in concat(
+        [azuread_service_principal_delegated_permission_grant.librechat_gateway, azuread_service_principal_delegated_permission_grant.librechat_graph],
+        azuread_service_principal_delegated_permission_grant.portal_graph,
+      ) : g.user_object_id == null
+    ])
+    error_message = "The grants must be tenant wide."
+  }
+  # The claims match what each app requests, scope for scope.
+  assert {
+    condition = (
+      length(flatten([for r in azuread_application.librechat.required_resource_access : r.resource_access[*].id])) == 5 &&
+      length(flatten([for r in azuread_application.portal[0].required_resource_access : r.resource_access[*].id])) == 3
+    )
+    error_message = "A scope requested by an app has no matching grant."
+  }
+}
+
+run "three_grants" {
+  command = plan
+
+  assert {
+    condition = (
+      azuread_service_principal_delegated_permission_grant.librechat_graph.claim_values != null &&
+      length(regexall("resource \"azuread_service_principal_delegated_permission_grant\"", file("main.tf"))) == 3
+    )
+    error_message = "Exactly three delegated permission grants."
+  }
+}
+
 run "current_principal_is_assigned_too" {
   command = plan
 
@@ -248,6 +315,15 @@ run "nothing_public" {
       length(azuread_app_role_assignment.people) == 2
     )
     error_message = "Without public hosts there is no portal."
+  }
+  # Two grants left, both LibreChat's.
+  assert {
+    condition = (
+      length(azuread_service_principal_delegated_permission_grant.portal_graph) == 0 &&
+      azuread_service_principal_delegated_permission_grant.librechat_gateway.claim_values == toset(["agents.invoke"]) &&
+      length(azuread_service_principal_delegated_permission_grant.librechat_graph.claim_values) == 4
+    )
+    error_message = "Without public hosts only the two LibreChat grants remain."
   }
 }
 

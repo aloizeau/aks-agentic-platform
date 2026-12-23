@@ -21,6 +21,12 @@ locals {
     offline_access = "7427e0e9-2fba-42fe-b0c0-848c9e6a8182"
   }
 
+  # The portal signs users in only: no refresh token.
+  portal_graph_scopes = ["openid", "profile", "email"]
+
+  # The gateway API scope, named once for the app, the grant and the output.
+  agents_scope = "agents.invoke"
+
   # Global constant across Azure public cloud. Changing it breaks the exchange.
   token_exchange_audience = "api://AzureADTokenExchange"
 
@@ -99,7 +105,7 @@ resource "azuread_application" "gateway_api" {
 
     oauth2_permission_scope {
       id                         = random_uuid.scope_agents_invoke.result
-      value                      = "agents.invoke"
+      value                      = local.agents_scope
       type                       = "User"
       enabled                    = true
       admin_consent_display_name = "Invoke AI agents"
@@ -226,7 +232,7 @@ resource "azuread_application" "portal" {
   required_resource_access {
     resource_app_id = local.graph_app_id
     dynamic "resource_access" {
-      for_each = { for k in ["openid", "profile", "email"] : k => local.graph_scopes[k] }
+      for_each = { for k in local.portal_graph_scopes : k => local.graph_scopes[k] }
       content {
         id   = resource_access.value
         type = "Scope"
@@ -262,4 +268,40 @@ resource "azuread_app_role_assignment" "people" {
   app_role_id         = "00000000-0000-0000-0000-000000000000"
   principal_object_id = each.value.principal
   resource_object_id  = local.people_apps[each.value.app]
+}
+
+# -----------------------------------------------------------------------------
+# Tenant-wide admin consent. Where assignment is required, Entra ID does not let
+# users consent for themselves: without these grants an assigned non-admin gets
+# "need admin approval".
+# The operator running Terraform needs a role allowed to grant tenant-wide
+# consent (Cloud Application Administrator, Application Administrator or higher;
+# DelegatedPermissionGrant.ReadWrite.All for a service principal).
+# -----------------------------------------------------------------------------
+
+# Microsoft Graph's service principal exists in every tenant and belongs to
+# Microsoft: read it, never manage it (a resource would put it in the state and
+# a destroy would try to delete it).
+data "azuread_service_principal" "msgraph" {
+  client_id = local.graph_app_id
+}
+
+resource "azuread_service_principal_delegated_permission_grant" "librechat_gateway" {
+  service_principal_object_id          = azuread_service_principal.librechat.object_id
+  resource_service_principal_object_id = azuread_service_principal.gateway_api.object_id
+  claim_values                         = [local.agents_scope]
+}
+
+resource "azuread_service_principal_delegated_permission_grant" "librechat_graph" {
+  service_principal_object_id          = azuread_service_principal.librechat.object_id
+  resource_service_principal_object_id = data.azuread_service_principal.msgraph.object_id
+  claim_values                         = keys(local.graph_scopes)
+}
+
+resource "azuread_service_principal_delegated_permission_grant" "portal_graph" {
+  count = local.portal_enabled ? 1 : 0
+
+  service_principal_object_id          = azuread_service_principal.portal[0].object_id
+  resource_service_principal_object_id = data.azuread_service_principal.msgraph.object_id
+  claim_values                         = local.portal_graph_scopes
 }
