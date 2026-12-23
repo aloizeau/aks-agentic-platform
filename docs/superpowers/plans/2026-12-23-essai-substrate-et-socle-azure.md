@@ -239,7 +239,7 @@ Rôles attribués à la racine, par GUID :
 - identité de contrôle AKS → Network Contributor sur le groupe de ressources (si exposition publique) ;
 - lecteurs Key Vault : via `module.secrets.readers`, selon le tableau de Task 6.
 
-`public.tf` : enregistrements A `<sub>` et `*.<sub>`, `proxied = false`, TTL 300, repris de Genève. `budget.tf` : `azurerm_consumption_budget_resource_group`, mensuel, alertes à 50 %, 80 % (réel) et 100 % (prévision), créé seulement si `var.budget` n'est pas nul.
+`public.tf` : enregistrements A `<sub>` et `*.<sub>`, `proxied = false`, TTL 300, repris de Genève. `budget.tf` : `azurerm_consumption_budget_subscription` filtré sur les deux groupes de ressources de la plateforme (`rg-<prefix>` et `rg-<prefix>-nodes`, où sont facturés les nœuds AKS et le nœud GPU), mensuel, alertes à 50 %, 80 % (réel) et 100 % (prévision), créé seulement si `var.budget` n'est pas nul.
 
 - [ ] **Step 1: Test qui échoue** (tous providers simulés) : avec `public_exposure = { zone = "example.org", acme_email = "a@example.org" }`, deux enregistrements `events.example.org` et `*.events.example.org`, non proxifiés ; `subdomain = ""` fait échouer une `validation` ; sans `public_exposure`, zéro enregistrement, zéro IP publique et `output.public_hosts == null` ; budget à `80` par défaut (devise de facturation de l'abonnement, l'euro ici), absent si `budget = null` ; `deploy_platform = false` ne planifie aucune ressource `helm_release` ni `kubernetes_*` ; `name_prefix = "agwpoc"` est accepté mais le défaut vaut `agtevt`.
 - [ ] **Step 2–4:** échec, implémentation, succès (`terraform test` à la racine, puis `terraform validate` et `tflint`).
