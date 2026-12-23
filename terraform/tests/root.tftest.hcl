@@ -76,7 +76,7 @@ run "defaults" {
   }
 
   assert {
-    condition     = length(azurerm_consumption_budget_resource_group.platform) == 0 && length(time_static.budget_start) == 0
+    condition     = length(azurerm_consumption_budget_subscription.platform) == 0 && length(time_static.budget_start) == 0
     error_message = "No budget when budget is null."
   }
   assert {
@@ -194,6 +194,15 @@ run "roles_and_secret_readers" {
     }
   }
 
+  override_resource {
+    target          = module.foundation.azurerm_kubernetes_cluster.this
+    override_during = plan
+    values = {
+      id       = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-agtevt/providers/Microsoft.ContainerService/managedClusters/aks-agtevt"
+      identity = { principal_id = "10000000-0000-0000-0000-00000000000a" }
+    }
+  }
+
   assert {
     condition = { for k, r in azurerm_role_assignment.workload : k => "${r.principal_id} ${basename(r.role_definition_id)} ${basename(r.scope)}" } == {
       gateway-foundry        = "10000000-0000-0000-0000-000000000001 a97b65f3-24c7-4388-baec-2e87135dc908 fdy-agtevt"
@@ -206,6 +215,7 @@ run "roles_and_secret_readers" {
     condition = (
       basename(azurerm_role_assignment.aks_public_ip[0].role_definition_id) == "4d97b98b-1d4f-4787-a291-c67834d212e7"
       && endswith(azurerm_role_assignment.aks_public_ip[0].scope, "/resourceGroups/rg-agtevt")
+      && azurerm_role_assignment.aks_public_ip[0].principal_id == "10000000-0000-0000-0000-00000000000a"
     )
     error_message = "The cluster identity must be Network Contributor on the resource group, to attach the public IP."
   }
@@ -312,24 +322,38 @@ run "budget" {
 
   assert {
     condition = (
-      azurerm_consumption_budget_resource_group.platform[0].amount == 80
-      && azurerm_consumption_budget_resource_group.platform[0].time_grain == "Monthly"
+      azurerm_consumption_budget_subscription.platform[0].amount == 80
+      && azurerm_consumption_budget_subscription.platform[0].time_grain == "Monthly"
     )
     error_message = "The default budget is 80 a month."
   }
+  # The nodes, their disks and the load balancer are billed in the second group.
   assert {
-    condition     = azurerm_consumption_budget_resource_group.platform[0].time_period[0].start_date == "2027-01-01T00:00:00Z"
+    condition = (
+      azurerm_consumption_budget_subscription.platform[0].subscription_id == "/subscriptions/00000000-0000-0000-0000-000000000000"
+      && one([
+        for d in one(azurerm_consumption_budget_subscription.platform[0].filter).dimension : join(" ", sort(d.values)) if d.name == "ResourceGroupName"
+      ]) == "rg-agtevt rg-agtevt-nodes"
+    )
+    error_message = "The budget must cover the platform's resource group and the node resource group, and nothing else."
+  }
+  assert {
+    condition     = strcontains(file("${path.root}/modules/foundation/main.tf"), "node_resource_group = \"rg-$${var.base}-nodes\"")
+    error_message = "local.node_resource_group_name no longer matches the node resource group of modules/foundation."
+  }
+  assert {
+    condition     = azurerm_consumption_budget_subscription.platform[0].time_period[0].start_date == "2027-01-01T00:00:00Z"
     error_message = "The budget must start on the first day of the month it is created in."
   }
   assert {
     condition = toset([
-      for n in azurerm_consumption_budget_resource_group.platform[0].notification : "${n.threshold} ${n.threshold_type}"
+      for n in azurerm_consumption_budget_subscription.platform[0].notification : "${n.threshold} ${n.threshold_type}"
     ]) == toset(["50 Actual", "80 Actual", "100 Forecasted"])
     error_message = "Alerts at 50 and 80 % of the actual cost, 100 % of the forecast."
   }
   assert {
     condition = alltrue([
-      for n in azurerm_consumption_budget_resource_group.platform[0].notification : n.contact_emails == tolist(["a@example.org"])
+      for n in azurerm_consumption_budget_subscription.platform[0].notification : n.contact_emails == tolist(["a@example.org"])
     ])
     error_message = "Every alert must go to contact_emails."
   }

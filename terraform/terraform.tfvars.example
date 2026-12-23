@@ -10,13 +10,14 @@ subscription_id = "00000000-0000-0000-0000-000000000000"
 # server is open to the whole internet. The sample value below lets nobody in.
 aks_api_authorized_ip_ranges = ["203.0.113.10/32"]
 
-# Monthly budget, in the billing currency of the subscription. Alerts at 50 and
-# 80 % (actual) and 100 % (forecast). It covers the platform's resource group,
-# not the AKS nodes, billed in rg-<prefix>-nodes. Remove to have no budget.
-budget = {
-  amount         = 80
-  contact_emails = ["you@example.com"]
-}
+# SET THIS with your own e-mail address: there is no budget nor cost alert until
+# it is uncommented. Monthly amount in the billing currency of the subscription,
+# alerts at 50 and 80 % (actual) and 100 % (forecast). It covers rg-<prefix> and
+# rg-<prefix>-nodes, where the AKS nodes are billed.
+# budget = {
+#   amount         = 80
+#   contact_emails = ["you@example.com"]
+# }
 
 # -----------------------------------------------------------------------------
 # Naming and location

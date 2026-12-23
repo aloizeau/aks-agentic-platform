@@ -112,7 +112,7 @@ Il remplace le dépôt de Genève (`agentic-ai-azure-and-beyond-geneve-2026`) po
 - **ACR, IP publique statique, Log Analytics** : repris de Genève.
 - **Entra ID** : application API de la gateway (scope `agents.invoke`), application LibreChat, application « portail » pour oauth2-proxy.
 - **Cloudflare** : `events` et `*.events` en A, non proxifiés.
-- **Budget** : `azurerm_consumption_budget_resource_group` avec alerte par e-mail, montant en variable (80 € par mois par défaut, fixé par Antoine ; le montant s'exprime dans la devise de facturation de l'abonnement).
+- **Budget** : `azurerm_consumption_budget_subscription`, filtré sur les deux groupes de ressources de la plateforme (`rg-<préfixe>` et `rg-<préfixe>-nodes`, où sont facturés les nœuds AKS, leurs disques et le load balancer), avec alerte par e-mail, montant en variable (80 € par mois par défaut, fixé par Antoine ; le montant s'exprime dans la devise de facturation de l'abonnement).
 
 ### Secrets
 

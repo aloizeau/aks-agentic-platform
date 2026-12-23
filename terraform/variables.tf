@@ -143,7 +143,7 @@ variable "public_exposure" {
 # Budget
 # -----------------------------------------------------------------------------
 variable "budget" {
-  description = "Monthly budget of the platform's resource group and who is alerted. amount is in the billing currency of the subscription. null: no budget."
+  description = "Monthly budget of the platform (its resource group and the AKS node resource group) and who is alerted. amount is in the billing currency of the subscription. null: no budget."
   type = object({
     amount         = optional(number, 80)
     contact_emails = list(string)

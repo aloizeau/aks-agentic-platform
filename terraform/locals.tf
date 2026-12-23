@@ -2,6 +2,13 @@ locals {
   base = var.name_prefix
   tags = var.tags
 
+  # Not an output of modules/foundation: must stay equal to node_resource_group
+  # of azurerm_kubernetes_cluster.this in modules/foundation/main.tf.
+  node_resource_group_name = "rg-${local.base}-nodes"
+
+  # Unique in the subscription.
+  budget_name = "budget-${local.base}"
+
   # Public host names (var.public_exposure). null: nothing public.
   public_base = var.public_exposure == null ? null : "${var.public_exposure.subdomain}.${var.public_exposure.zone}"
   public_hosts = var.public_exposure == null ? null : {
