@@ -1,0 +1,89 @@
+# Copy to terraform.tfvars (ignored by git) and replace the sample values.
+# Commented lines show the defaults, or an option that is off by default.
+
+# -----------------------------------------------------------------------------
+# To set
+# -----------------------------------------------------------------------------
+subscription_id = "00000000-0000-0000-0000-000000000000"
+
+# SET THIS to your own public IP addresses. Left empty, the Kubernetes API
+# server is open to the whole internet. The sample value below lets nobody in.
+aks_api_authorized_ip_ranges = ["203.0.113.10/32"]
+
+# Monthly budget, in the billing currency of the subscription. Alerts at 50 and
+# 80 % (actual) and 100 % (forecast). It covers the platform's resource group,
+# not the AKS nodes, billed in rg-<prefix>-nodes. Remove to have no budget.
+budget = {
+  amount         = 80
+  contact_emails = ["you@example.com"]
+}
+
+# -----------------------------------------------------------------------------
+# Naming and location
+# -----------------------------------------------------------------------------
+# name_prefix = "agtevt" # 3-10 lowercase alphanumeric characters
+# location    = "swedencentral"
+# tags = {
+#   project   = "aks-agentic-platform"
+#   event     = "paris-2027-02"
+#   managedBy = "terraform"
+#   lifecycle = "ephemeral"
+# }
+
+# -----------------------------------------------------------------------------
+# Access
+# -----------------------------------------------------------------------------
+# Who may sign in to the gateway API, LibreChat and the portal: object IDs of
+# users or groups. The identity running Terraform always may.
+# authorized_principal_object_ids = ["00000000-0000-0000-0000-000000000000"]
+
+# Entra ID groups that administer the cluster.
+# aks_admin_group_object_ids = ["00000000-0000-0000-0000-000000000000"]
+
+# -----------------------------------------------------------------------------
+# Public exposure: LibreChat on https://<subdomain>.<zone>; Grafana, kagent and
+# the registry on https://*.<subdomain>.<zone>. Needs CLOUDFLARE_API_TOKEN
+# (Zone:Read and DNS:Edit on the zone) in the environment, never in a file.
+# -----------------------------------------------------------------------------
+# public_exposure = {
+#   zone       = "shift-cloud.io"
+#   subdomain  = "events"
+#   acme_email = "you@example.com" # Let's Encrypt contact
+# }
+
+# -----------------------------------------------------------------------------
+# Models. Default: gpt-6-sol, gpt-6.1-terra and gpt-6-luna. Without GPT-6 quota,
+# fall back to gpt-5.6 and keep the three keys and aliases: nothing else changes.
+# -----------------------------------------------------------------------------
+# model_deployments = {
+#   gpt-high = {
+#     alias         = "gpt-high"
+#     model_name    = "gpt-5.6-sol"
+#     model_version = "2026-07-09"
+#     sku_name      = "GlobalStandard"
+#     capacity      = 50 # thousands of tokens per minute
+#   }
+#   gpt-medium = {
+#     alias         = "gpt-medium"
+#     model_name    = "gpt-5.6-terra"
+#     model_version = "2026-07-09"
+#     sku_name      = "DataZoneStandard"
+#     capacity      = 50
+#   }
+#   gpt-light = {
+#     alias         = "gpt-light"
+#     model_name    = "gpt-5.6-luna"
+#     model_version = "2026-07-09"
+#     sku_name      = "DataZoneStandard"
+#     capacity      = 50
+#   }
+# }
+
+# Self-hosted model on a GPU node (phase 2): needs GPU quota, billed by the hour.
+# gpu_enabled       = false
+# gpu_instance_type = "Standard_NV36ads_A10_v5"
+
+# -----------------------------------------------------------------------------
+# Phases. false: infrastructure only. The first apply must run with false.
+# -----------------------------------------------------------------------------
+# deploy_platform = false

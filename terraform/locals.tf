@@ -1,14 +1,84 @@
 locals {
-  # Unused until the modules consume them.
-  # tflint-ignore: terraform_unused_declarations
   base = var.name_prefix
-  # tflint-ignore: terraform_unused_declarations
   tags = var.tags
+
+  # Public host names (var.public_exposure). null: nothing public.
+  public_base = var.public_exposure == null ? null : "${var.public_exposure.subdomain}.${var.public_exposure.zone}"
+  public_hosts = var.public_exposure == null ? null : {
+    chat     = local.public_base
+    grafana  = "grafana.${local.public_base}"
+    kagent   = "kagent.${local.public_base}"
+    registry = "registry.${local.public_base}"
+  }
+
+  # Workloads that need an Azure identity, and the namespace and service account
+  # they run under. One identity per gateway: internal and public.
+  workload_identities = {
+    gateway        = { namespace = "agentgateway-system", service_account = "ai-gateway" }
+    gateway-public = { namespace = "agentgateway-system", service_account = "public-gateway" }
+    kagent         = { namespace = "kagent", service_account = "keyvault-reader" }
+    substrate      = { namespace = "ate-system", service_account = "keyvault-reader" }
+    db-prep        = { namespace = "kagent", service_account = "db-prep" }
+    librechat      = { namespace = "librechat", service_account = "keyvault-reader" }
+    agentregistry  = { namespace = "agentregistry", service_account = "keyvault-reader" }
+    portal         = { namespace = "portal", service_account = "oauth2-proxy" }
+    grafana        = { namespace = "monitoring", service_account = "kps-grafana" }
+  }
+
+  # Key Vault inventory. {}: 32 alphanumeric characters.
+  generated_secrets = {
+    pg-kagent-owner        = {}
+    pg-kagent-readwrite    = {}
+    pg-substrate-owner     = {}
+    pg-substrate-readwrite = {}
+    pg-agentregistry       = {}
+
+    rustfs-access-key = {}
+    rustfs-secret-key = {}
+
+    # oauth2-proxy takes a cookie secret of 16, 24 or 32 bytes.
+    oauth2-cookie-grafana  = { length = 32 }
+    oauth2-cookie-kagent   = { length = 32 }
+    oauth2-cookie-registry = { length = 32 }
+
+    # AES-256 key and its 16-byte IV, in hexadecimal as LibreChat expects them.
+    librechat-creds-key          = { length = 64, hex = true }
+    librechat-creds-iv           = { length = 32, hex = true }
+    librechat-jwt-secret         = {}
+    librechat-jwt-refresh-secret = {}
+    librechat-meili-key          = {}
+    librechat-session-secret     = {}
+  }
+
+  # Workload identity => the secrets it reads.
+  secret_readers = {
+    for workload, secrets in {
+      kagent        = ["pg-kagent-owner", "pg-kagent-readwrite"]
+      substrate     = ["pg-substrate-owner", "pg-substrate-readwrite", "rustfs-access-key", "rustfs-secret-key"]
+      agentregistry = ["pg-agentregistry"]
+      # Creates the PostgreSQL roles, hence every database password.
+      db-prep = [
+        "pg-kagent-owner", "pg-kagent-readwrite",
+        "pg-substrate-owner", "pg-substrate-readwrite",
+        "pg-agentregistry",
+      ]
+      portal = ["oauth2-cookie-grafana", "oauth2-cookie-kagent", "oauth2-cookie-registry"]
+      librechat = [
+        "librechat-creds-key", "librechat-creds-iv",
+        "librechat-jwt-secret", "librechat-jwt-refresh-secret",
+        "librechat-meili-key", "librechat-session-secret",
+        "librechat-oidc-client-secret",
+      ]
+      gateway = ["scaleway-api-key"]
+      } : workload => {
+      principal_id = module.identity.workload_identities[workload].principal_id
+      secrets      = secrets
+    }
+  }
 
   # Built-in role definition GUIDs. We assign by GUID, not by name: Microsoft
   # renamed the Foundry roles (Azure AI User -> Foundry User) keeping the same
   # IDs, and explicitly recommends using the GUID while the rename rolls out.
-  # tflint-ignore: terraform_unused_declarations
   role_ids = {
     # Cognitive Services User. Required rather than "Cognitive Services OpenAI
     # User" because the latter only grants access to OpenAI models and returns
@@ -20,4 +90,6 @@ locals {
     key_vault_secrets_user    = "4633458b-17de-408a-b874-0445c86b69e6"
     key_vault_secrets_officer = "b86a8fe4-44ce-4948-aee5-eccb2c155cd7"
   }
+
+  role_definition_prefix = "/subscriptions/${var.subscription_id}/providers/Microsoft.Authorization/roleDefinitions"
 }

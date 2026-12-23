@@ -1,0 +1,46 @@
+# Read by the scripts and by phase 2.
+output "tenant_id" { value = data.azurerm_client_config.current.tenant_id }
+
+output "resource_group_name" { value = module.foundation.resource_group_name }
+output "cluster_name" { value = module.foundation.cluster_name }
+
+output "key_vault_name" { value = module.secrets.key_vault_name }
+output "key_vault_uri" { value = module.secrets.key_vault_uri }
+
+output "postgres_server_name" { value = module.data.server_name }
+output "postgres_fqdn" { value = module.data.server_fqdn }
+
+output "public_ip_address" {
+  description = "Static IP behind the public host names, null when nothing is public."
+  value       = module.foundation.public_ip_address
+}
+
+output "public_hosts" {
+  description = "Public host names (chat, grafana, kagent, registry), null when nothing is public."
+  value       = local.public_hosts
+}
+
+output "models" {
+  description = "Enabled model deployments, keyed by alias."
+  value       = module.ai.models
+}
+
+output "gpu_enabled" { value = var.gpu_enabled }
+output "gpu_instance_type" { value = var.gpu_instance_type }
+
+output "workload_identities" {
+  description = "client_id, principal_id and name of the managed identity of each workload."
+  value       = module.identity.workload_identities
+}
+
+output "gateway_api_audience" {
+  description = "aud claim the gateway expects."
+  value       = module.identity.gateway_api_audience
+}
+
+output "librechat_client_id" { value = module.identity.librechat_client_id }
+
+output "portal_client_id" {
+  description = "Client ID oauth2-proxy signs in with, null when nothing is public."
+  value       = module.identity.portal_client_id
+}

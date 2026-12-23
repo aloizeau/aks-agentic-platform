@@ -1,11 +1,13 @@
 # Terraform
 .terraform/
 .terraform.lock.hcl.bak
+terraform/modules/**/.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
 *.tfplan
 crash.log
 terraform/terraform.tfvars
+*.auto.tfvars
 terraform/backend.hcl
 terraform/.generated/
 
