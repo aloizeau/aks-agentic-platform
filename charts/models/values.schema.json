@@ -1,0 +1,94 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["foundry", "local", "scaleway"],
+  "definitions": {
+    "objectName": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+    },
+    "publishedName": {
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^[^*]+$"
+    },
+    "upstreamName": {
+      "type": "string",
+      "pattern": "^[^\"\\\\\\x00-\\x1f]+$"
+    },
+    "baseUrl": {
+      "type": "string",
+      "pattern": "^https?://[^/]+"
+    }
+  },
+  "properties": {
+    "foundry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resourceName", "projectName", "models"],
+      "properties": {
+        "resourceName": { "type": "string", "minLength": 1 },
+        "projectName": { "type": "string", "minLength": 1 },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "publishedName", "deployment"],
+            "properties": {
+              "name": { "$ref": "#/definitions/objectName" },
+              "publishedName": { "$ref": "#/definitions/publishedName" },
+              "deployment": { "$ref": "#/definitions/upstreamName" }
+            }
+          }
+        }
+      }
+    },
+    "local": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "name": { "$ref": "#/definitions/objectName" },
+        "publishedName": { "$ref": "#/definitions/publishedName" },
+        "baseUrl": { "$ref": "#/definitions/baseUrl" },
+        "servedModel": { "$ref": "#/definitions/upstreamName" }
+      },
+      "if": {
+        "required": ["enabled"],
+        "properties": { "enabled": { "const": true } }
+      },
+      "then": {
+        "required": ["name", "publishedName", "baseUrl", "servedModel"]
+      }
+    },
+    "scaleway": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "name": { "$ref": "#/definitions/objectName" },
+        "publishedName": { "$ref": "#/definitions/publishedName" },
+        "baseUrl": { "$ref": "#/definitions/baseUrl" },
+        "servedModel": { "$ref": "#/definitions/upstreamName" },
+        "keyVaultUrl": { "type": "string" },
+        "tenantId": { "type": "string" }
+      },
+      "if": {
+        "required": ["enabled"],
+        "properties": { "enabled": { "const": true } }
+      },
+      "then": {
+        "required": ["name", "publishedName", "baseUrl", "servedModel", "keyVaultUrl", "tenantId"],
+        "properties": {
+          "keyVaultUrl": { "pattern": "^https://[^/]+" },
+          "tenantId": { "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" }
+        }
+      }
+    }
+  }
+}

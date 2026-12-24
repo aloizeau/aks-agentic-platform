@@ -1,0 +1,29 @@
+{{- range .Values.foundry.models }}
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: models
+  match:
+    model: {{ .publishedName | quote }}
+  provider: Azure
+  azure:
+    resourceName: {{ $.Values.foundry.resourceName | quote }}
+    resourceType: Foundry
+    projectName: {{ $.Values.foundry.projectName | quote }}
+  policies:
+    auth:
+      azure:
+        # The identity of the proxy: ServiceAccount "ai-gateway".
+        workloadIdentity: {}
+    transformations:
+      # A CEL string literal, hence the inner quotes.
+      - field: model
+        expression: {{ printf "\"%s\"" .deployment | quote }}
+{{- end }}

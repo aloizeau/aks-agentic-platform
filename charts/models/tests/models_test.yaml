@@ -1,0 +1,284 @@
+suite: Models
+release:
+  name: models
+  namespace: agentgateway-system
+# Terraform computes the object and published names: the chart renders them as is.
+set:
+  foundry:
+    resourceName: aif-test
+    projectName: proj-test
+    models:
+      - { name: gpt-high-foundry, publishedName: "gpt-high (foundry)", deployment: gpt-6-sol-deployment }
+      - { name: gpt-medium-foundry, publishedName: "gpt-medium (foundry)", deployment: gpt-6.1-terra }
+      - { name: gpt-light-foundry, publishedName: gpt-light-foundry, deployment: gpt-6-luna }
+tests:
+  - it: publishes one model per Foundry deployment, on the models route, keyless
+    template: foundry.yaml
+    documentIndex: 0
+    asserts:
+      - hasDocuments:
+          count: 3
+      - isKind:
+          of: AgentgatewayModel
+      - isAPIVersion:
+          of: agentgateway.dev/v1alpha1
+      - equal:
+          path: metadata
+          value:
+            name: gpt-high-foundry
+            namespace: agentgateway-system
+      - equal:
+          path: spec
+          value:
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: HTTPRoute
+                name: models
+            match:
+              model: gpt-high (foundry)
+            provider: Azure
+            azure:
+              resourceName: aif-test
+              resourceType: Foundry
+              projectName: proj-test
+            policies:
+              auth:
+                azure:
+                  workloadIdentity: {}
+              transformations:
+                - field: model
+                  expression: '"gpt-6-sol-deployment"'
+
+  - it: keeps each model's own name and deployment
+    template: foundry.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: gpt-medium-foundry
+      - equal:
+          path: spec.match.model
+          value: gpt-medium (foundry)
+      - equal:
+          path: spec.policies.transformations[0].expression
+          value: '"gpt-6.1-terra"'
+
+  - it: takes a published name without spaces or parentheses
+    template: foundry.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: spec.match.model
+          value: gpt-light-foundry
+
+  - it: renders no local model by default
+    template: local.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders nothing about Scaleway by default
+    templates:
+      - scaleway.yaml
+      - scaleway-secret.yaml
+      - scaleway-secretstore.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: publishes the local model with no credential
+    template: local.yaml
+    set:
+      local:
+        enabled: true
+        name: qwen-local-gpu
+        publishedName: qwen (local GPU)
+        baseUrl: http://workspace.kaito.svc.cluster.local/v1
+        servedModel: qwen-instruct
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata
+          value:
+            name: qwen-local-gpu
+            namespace: agentgateway-system
+      - equal:
+          path: spec
+          value:
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: HTTPRoute
+                name: models
+            match:
+              model: qwen (local GPU)
+            provider: OpenAI
+            baseURL: http://workspace.kaito.svc.cluster.local/v1
+            policies:
+              transformations:
+                - field: model
+                  expression: '"qwen-instruct"'
+
+  - it: publishes the Scaleway model with the key of a Secret
+    template: scaleway.yaml
+    set: &scaleway
+      scaleway:
+        enabled: true
+        name: mistral-scaleway
+        publishedName: mistral (scaleway)
+        baseUrl: https://api.scaleway.ai/v1
+        servedModel: mistral-small
+        keyVaultUrl: https://kv-test.vault.azure.net/
+        tenantId: aaaaaaaa-0000-0000-0000-000000000001
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata
+          value:
+            name: mistral-scaleway
+            namespace: agentgateway-system
+      - equal:
+          path: spec
+          value:
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: HTTPRoute
+                name: models
+            match:
+              model: mistral (scaleway)
+            provider: OpenAI
+            baseURL: https://api.scaleway.ai/v1
+            policies:
+              auth:
+                secretRef:
+                  name: scaleway-api-key
+              transformations:
+                - field: model
+                  expression: '"mistral-small"'
+
+  - it: reads Key Vault as the gateway ServiceAccount
+    template: scaleway-secretstore.yaml
+    set: *scaleway
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: SecretStore
+      - isAPIVersion:
+          of: external-secrets.io/v1
+      - equal:
+          path: metadata
+          value:
+            name: key-vault
+            namespace: agentgateway-system
+      - equal:
+          path: spec
+          value:
+            provider:
+              azurekv:
+                authType: WorkloadIdentity
+                vaultUrl: https://kv-test.vault.azure.net/
+                tenantId: aaaaaaaa-0000-0000-0000-000000000001
+                serviceAccountRef:
+                  name: ai-gateway
+
+  - it: syncs the Scaleway key from Key Vault into the Secret the model reads
+    template: scaleway-secret.yaml
+    set: *scaleway
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ExternalSecret
+      - isAPIVersion:
+          of: external-secrets.io/v1
+      - equal:
+          path: metadata
+          value:
+            name: scaleway-api-key
+            namespace: agentgateway-system
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef:
+              kind: SecretStore
+              name: key-vault
+            target:
+              name: scaleway-api-key
+              creationPolicy: Owner
+            data:
+              - secretKey: Authorization
+                remoteRef:
+                  key: scaleway-api-key
+
+  - it: declares no virtual model, whatever is enabled
+    set:
+      local:
+        enabled: true
+        name: qwen-local-gpu
+        publishedName: qwen (local GPU)
+        baseUrl: http://workspace.kaito.svc.cluster.local/v1
+        servedModel: qwen-instruct
+      scaleway:
+        enabled: true
+        name: mistral-scaleway
+        publishedName: mistral (scaleway)
+        baseUrl: https://api.scaleway.ai/v1
+        servedModel: mistral-small
+        keyVaultUrl: https://kv-test.vault.azure.net/
+        tenantId: aaaaaaaa-0000-0000-0000-000000000001
+    asserts:
+      - notExists:
+          path: spec.virtualModel
+
+  - it: refuses a deployment name that would break the CEL string
+    template: foundry.yaml
+    set:
+      foundry.models:
+        - { name: a-foundry, publishedName: a, deployment: 'a"b' }
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/foundry/models/0/deployment'"
+
+  - it: refuses an object name that is not DNS-1123
+    template: foundry.yaml
+    set:
+      foundry.models:
+        - { name: "gpt high", publishedName: a, deployment: a }
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/foundry/models/0/name'"
+
+  - it: refuses a wildcard as a published name
+    template: foundry.yaml
+    set:
+      foundry.models:
+        - { name: a-foundry, publishedName: "*", deployment: a }
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/foundry/models/0/publishedName'"
+
+  - it: refuses an API key in the values
+    template: scaleway.yaml
+    set:
+      scaleway.apiKey: secret
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'apiKey' not allowed"
+
+  - it: refuses Scaleway without the vault and the tenant
+    template: scaleway.yaml
+    set:
+      scaleway:
+        enabled: true
+        name: mistral-scaleway
+        publishedName: mistral (scaleway)
+        baseUrl: https://api.scaleway.ai/v1
+        servedModel: mistral-small
+        keyVaultUrl: ""
+        tenantId: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/scaleway/keyVaultUrl'"

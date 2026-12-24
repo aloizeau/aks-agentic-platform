@@ -1,0 +1,22 @@
+{{- with .Values.local }}
+{{- if .enabled }}
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: models
+  match:
+    model: {{ .publishedName | quote }}
+  provider: OpenAI
+  baseURL: {{ .baseUrl | quote }}
+  policies:
+    transformations:
+      - field: model
+        expression: {{ printf "\"%s\"" .servedModel | quote }}
+{{- end }}
+{{- end }}

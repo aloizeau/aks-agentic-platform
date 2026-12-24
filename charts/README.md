@@ -6,3 +6,4 @@ The manifests installed by `terraform/platform`. To test a chart, run `helm lint
 |---|---|
 | `gateway-api-crds` | Gateway API 1.7.0 CRDs, standard channel: the upstream `standard-install.yaml`, unmodified |
 | `gateway` | Internal agentgateway: the `ai-gateway` Gateway, the route that serves the models, Entra ID authentication, per-user limits, user label on metrics, model prices. With `public.enabled`: the `public-gateway` Gateway on the static public IP and the `letsencrypt` ClusterIssuer |
+| `models` | The models the `models` route of `gateway` serves, one `AgentgatewayModel` each: the Foundry deployments (keyless), optionally a self-hosted model and a Scaleway model whose API key External Secrets reads from Key Vault |

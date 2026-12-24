@@ -1,0 +1,8 @@
+apiVersion: v2
+name: models
+description: The models the internal gateway publishes, and the key of the third-party provider.
+type: application
+# Bump it with every template change: Terraform compares the version and the
+# values, not the templates. models.tf pins the same.
+version: 0.1.0
+appVersion: "1.8.1"

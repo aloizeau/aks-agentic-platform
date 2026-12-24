@@ -1,0 +1,26 @@
+{{- with .Values.scaleway }}
+{{- if .enabled }}
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayModel
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: models
+  match:
+    model: {{ .publishedName | quote }}
+  provider: OpenAI
+  baseURL: {{ .baseUrl | quote }}
+  policies:
+    auth:
+      # The data key read is "Authorization", sent as a bearer token.
+      secretRef:
+        name: scaleway-api-key
+    transformations:
+      - field: model
+        expression: {{ printf "\"%s\"" .servedModel | quote }}
+{{- end }}
+{{- end }}

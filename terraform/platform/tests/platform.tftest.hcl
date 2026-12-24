@@ -326,6 +326,10 @@ run "nothing_public_when_the_state_has_no_public_outputs" {
         resource_group_name  = "rg-agtevt"
         cluster_name         = "aks-agtevt"
         gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = {}
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
         workload_identities = {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
@@ -360,6 +364,10 @@ run "public_gateway_follows_public_hosts" {
         public_hosts         = { chat = "agents.example.org" }
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = {}
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
         workload_identities = {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
@@ -389,5 +397,157 @@ run "public_gateway_follows_public_hosts" {
       kubernetes_labels.public_gateway_namespace[0].labels == tomap({ "agentic.io/public" = "true" })
     )
     error_message = "The Gateway namespace must be allowed to attach routes to the public Gateway."
+  }
+}
+
+run "models_defaults" {
+  command = plan
+
+  assert {
+    condition = (
+      helm_release.models.name == "models" &&
+      helm_release.models.namespace == "agentgateway-system" &&
+      helm_release.models.repository == null &&
+      endswith(helm_release.models.chart, "/charts/models") &&
+      helm_release.models.version == yamldecode(file("${helm_release.models.chart}/Chart.yaml")).version &&
+      helm_release.models.wait == true &&
+      helm_release.models.atomic == true
+    )
+    error_message = "models must install the local chart, at its version, in agentgateway-system."
+  }
+  assert {
+    condition = jsonencode(yamldecode(helm_release.models.values[0])) == jsonencode({
+      foundry = {
+        resourceName = "aif-agtevt"
+        projectName  = "proj-agtevt"
+        models = [
+          { name = "gpt-high-foundry", publishedName = "gpt-high (foundry)", deployment = "gpt-high" },
+          { name = "gpt-medium-foundry", publishedName = "gpt-medium (foundry)", deployment = "gpt-medium" },
+          { name = "gpt-light-foundry", publishedName = "gpt-light (foundry)", deployment = "gpt-light" },
+        ]
+      }
+      local    = { enabled = false }
+      scaleway = { enabled = false }
+    })
+    error_message = "By default the chart gets the three Foundry models and nothing else."
+  }
+  assert {
+    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high (foundry)", "gpt-medium (foundry)", "gpt-light (foundry)"])
+    error_message = "published_models must list the Foundry aliases, from high to light."
+  }
+}
+
+# The fallback models keep the aliases: callers see the same names.
+run "published_names_survive_the_model_fallback" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        models = {
+          gpt-high   = { deployment = "gpt-5.6-sol", model_name = "gpt-5.6-sol", sku_name = "GlobalStandard" }
+          gpt-medium = { deployment = "gpt-5.6-terra", model_name = "gpt-5.6-terra", sku_name = "DataZoneStandard" }
+          gpt-light  = { deployment = "gpt-5.6-luna", model_name = "gpt-5.6-luna", sku_name = "DataZoneStandard" }
+        }
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high (foundry)", "gpt-medium (foundry)", "gpt-light (foundry)"])
+    error_message = "The published names must not depend on the models behind the aliases."
+  }
+  assert {
+    condition = jsonencode([for m in yamldecode(helm_release.models.values[0]).foundry.models : m.deployment]) == jsonencode(
+      ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]
+    )
+    error_message = "The chart must get the deployment behind each alias."
+  }
+}
+
+run "extra_models_and_fallback_names" {
+  command = plan
+
+  variables {
+    model_label_format = "%s-%s"
+    local_model        = { name = "Qwen 3.5", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
+    scaleway_model     = { name = "mistral", base_url = "https://api.scaleway.ai/v1", served_model = "mistral-small" }
+  }
+
+  assert {
+    condition = jsonencode(output.published_models) == jsonencode([
+      "gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry", "Qwen 3.5-local GPU", "mistral-scaleway",
+    ])
+    error_message = "published_models must list Foundry, then the local model, then Scaleway."
+  }
+  assert {
+    condition = jsonencode(yamldecode(helm_release.models.values[0]).local) == jsonencode({
+      enabled       = true
+      name          = "qwen-3-5-local-gpu"
+      publishedName = "Qwen 3.5-local GPU"
+      baseUrl       = "http://workspace.kaito.svc.cluster.local/v1"
+      servedModel   = "qwen"
+    })
+    error_message = "The chart must get the local model, under a DNS-1123 object name."
+  }
+  assert {
+    condition = jsonencode(yamldecode(helm_release.models.values[0]).scaleway) == jsonencode({
+      enabled       = true
+      name          = "mistral-scaleway"
+      publishedName = "mistral-scaleway"
+      baseUrl       = "https://api.scaleway.ai/v1"
+      servedModel   = "mistral-small"
+      keyVaultUrl   = "https://kv-agtevt.vault.azure.net/"
+      tenantId      = "00000000-0000-0000-0000-000000000000"
+    })
+    error_message = "The chart must get the Scaleway model, the vault and the tenant, and no key."
+  }
+}
+
+run "other_aliases_follow_in_order" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        models = {
+          audio     = { deployment = "audio" }
+          gpt-light = { deployment = "gpt-light" }
+          embed     = { deployment = "embed" }
+          gpt-high  = { deployment = "gpt-high" }
+        }
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high (foundry)", "gpt-light (foundry)", "audio (foundry)", "embed (foundry)"])
+    error_message = "The three known aliases come first, then the others sorted."
   }
 }

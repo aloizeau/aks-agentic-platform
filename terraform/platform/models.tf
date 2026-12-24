@@ -1,0 +1,65 @@
+# The models the gateway publishes. Names are computed here, so that the chart
+# and published_models cannot disagree. Callers know a model by its alias and
+# where it runs, not by the deployment behind it.
+locals {
+  ranked_aliases = ["gpt-high", "gpt-medium", "gpt-light"]
+  foundry_aliases = concat(
+    [for alias in local.ranked_aliases : alias if contains(keys(local.azure.models), alias)],
+    sort(setsubtract(keys(local.azure.models), local.ranked_aliases)),
+  )
+
+  # Object names are DNS-1123: they are not shown to callers.
+  foundry_models = [
+    for alias in local.foundry_aliases : {
+      name          = trim(replace(lower("${alias}-foundry"), "/[^a-z0-9]+/", "-"), "-")
+      publishedName = format(var.model_label_format, alias, "foundry")
+      deployment    = local.azure.models[alias].deployment
+    }
+  ]
+
+  # A list of zero or one model: the variable is null when there is none.
+  local_models = [
+    for m in [var.local_model] : {
+      name          = trim(replace(lower("${m.name}-local-gpu"), "/[^a-z0-9]+/", "-"), "-")
+      publishedName = format(var.model_label_format, m.name, "local GPU")
+      baseUrl       = m.base_url
+      servedModel   = m.served_model
+    } if m != null
+  ]
+
+  # The API key is not here: External Secrets reads it from Key Vault.
+  scaleway_models = [
+    for m in [var.scaleway_model] : {
+      name          = trim(replace(lower("${m.name}-scaleway"), "/[^a-z0-9]+/", "-"), "-")
+      publishedName = format(var.model_label_format, m.name, "scaleway")
+      baseUrl       = m.base_url
+      servedModel   = m.served_model
+      keyVaultUrl   = local.azure.key_vault_uri
+      tenantId      = local.azure.tenant_id
+    } if m != null
+  ]
+}
+
+resource "helm_release" "models" {
+  name      = "models"
+  namespace = local.gateway_namespace
+  chart     = "${path.module}/../../charts/models"
+  version   = "0.1.0"
+
+  values = [yamlencode({
+    foundry = {
+      resourceName = local.azure.foundry_account_name
+      projectName  = local.azure.foundry_project_name
+      models       = local.foundry_models
+    }
+    local    = merge({ enabled = length(local.local_models) > 0 }, local.local_models...)
+    scaleway = merge({ enabled = length(local.scaleway_models) > 0 }, local.scaleway_models...)
+  })]
+
+  wait   = true
+  atomic = true
+
+  # The models route comes with the gateway, the SecretStore CRDs with External
+  # Secrets.
+  depends_on = [helm_release.gateway, helm_release.external_secrets]
+}

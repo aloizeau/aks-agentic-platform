@@ -1,0 +1,15 @@
+# Fake values: the optional models.
+local:
+  enabled: true
+  name: example-local-gpu
+  publishedName: example (local GPU)
+  baseUrl: http://example.models.svc.cluster.local/v1
+  servedModel: example
+scaleway:
+  enabled: true
+  name: example-scaleway
+  publishedName: example (scaleway)
+  baseUrl: https://api.example.com/v1
+  servedModel: example
+  keyVaultUrl: https://kv-example.vault.azure.net/
+  tenantId: 00000000-0000-0000-0000-000000000000

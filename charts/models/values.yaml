@@ -1,0 +1,20 @@
+# terraform/platform/models.tf sets every value: the object and published names
+# are computed there.
+
+foundry:
+  # Foundry account and project of phase 1.
+  resourceName: placeholder
+  projectName: placeholder
+  # - { name: <object name>, publishedName: <name clients send>, deployment: <Foundry deployment> }
+  models: []
+
+# A self-hosted OpenAI-compatible server. When enabled: name, publishedName,
+# baseUrl and servedModel (the model name the server expects).
+local:
+  enabled: false
+
+# A Scaleway model. When enabled: the four values of "local", plus keyVaultUrl
+# and tenantId. The API key is the Key Vault secret "scaleway-api-key": it is
+# never a value of this chart.
+scaleway:
+  enabled: false
