@@ -44,3 +44,13 @@ output "portal_client_id" {
   description = "Client ID oauth2-proxy signs in with, null when nothing is public."
   value       = module.identity.portal_client_id
 }
+
+output "location" {
+  description = "Region of everything except Foundry."
+  value       = module.foundation.location
+}
+
+output "foundry_location" {
+  description = "Region of the Foundry account and its model deployments."
+  value       = module.ai.location
+}

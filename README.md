@@ -36,7 +36,7 @@ Azure, Entra ID and Cloudflare:
 - The deploying identity needs an Entra role allowed to grant tenant-wide admin consent (for example Cloud Application Administrator) and to read service principals.
 - It also needs permission to write budgets at subscription scope.
 - A Cloudflare zone, and an API token (Zone:Read and DNS:Edit on that zone) in the `CLOUDFLARE_API_TOKEN` environment variable. The token is needed only with `public_exposure`. Never put it in a file.
-- Quota in the region (default `swedencentral`) for 12 vCPUs of the Dasv5 family and for the model deployments. `preflight.ps1` also warns about the A10 GPU quota, which only the planned GPU node needs.
+- Quota for 12 vCPUs of the Dasv5 family in the platform region (default `francecentral`), and for the model deployments in the Foundry region (default `swedencentral`). `preflight.ps1` also warns about the A10 GPU quota, which only the planned GPU node needs.
 
 ## Configure
 
@@ -50,6 +50,7 @@ Copy-Item terraform/terraform.tfvars.example terraform/terraform.tfvars
 |---|---|
 | `subscription_id` | The target subscription. |
 | `name_prefix` | The prefix feeds globally unique names (Key Vault, container registry, Foundry, PostgreSQL), so choose your own: the default, `agtevt`, will collide with an existing deployment. |
+| `location`, `ai_location` | Two regions. `location` (default `francecentral`) holds everything except Foundry; `ai_location` (default `swedencentral`) holds the Foundry account and the model deployments. They are apart because model availability and AKS capacity differ by region: a trial run found new AKS clusters refused in `swedencentral`. |
 | `aks_api_authorized_ip_ranges` | **The Kubernetes API server is open to the whole internet until this is set.** Use your own public IP ranges; the sample value lets nobody in. |
 | `budget` | **There is no budget and no cost alert until this block is uncommented.** See [Budget](#budget). |
 | `public_exposure` | Off by default. Set it to create the static public IP, the DNS records and the portal application. |
@@ -87,13 +88,13 @@ Terraform registers no resource provider, so a plan changes nothing in the subsc
 | Script | What it does | Parameters besides `-SubscriptionId` |
 |---|---|---|
 | `bootstrap-state.ps1` | Creates the state storage account in `rg-<prefix>-tfstate` and writes `terraform/backend.hcl` | `-Prefix`, `-Location`, `-WhatIf` |
-| `preflight.ps1` | Checks tools, resource providers, Kubernetes version, vCPU and model quotas, Cloudflare token; changes nothing | `-Prefix`, `-Location` |
+| `preflight.ps1` | Checks tools, resource providers, Kubernetes version, vCPU and model quotas, Cloudflare token; changes nothing | `-Prefix`, `-Location`, `-AiLocation` |
 | `deploy.ps1` | Plans and applies phase 1; refuses to destroy or replace anything without `-AllowDestroy` | `-Prefix`, `-AllowDestroy`, `-WhatIf` |
 | `stop.ps1` | Stops the cluster and the PostgreSQL server | `-Prefix`, `-WhatIf` |
 | `start.ps1` | Starts PostgreSQL then the cluster, fetches the admin kubeconfig, waits for the nodes | `-Prefix`, `-WhatIf` |
 | `destroy.ps1` | Shows the destroy plan and asks you to type the resource group name; keeps the state group | `-Prefix`, `-WhatIf` |
 
-`-SubscriptionId` is mandatory and must match the current `az` subscription. `-Prefix` defaults to `agtevt`: pass it if you changed `name_prefix`. `bootstrap-state.ps1` and `preflight.ps1` also take `-Location` (default `swedencentral`): pass it if you changed `location`, which `preflight.ps1` does not read from `terraform.tfvars`. `destroy.ps1` needs the cluster and the database to be running. Whether `deploy.ps1` plans cleanly while AKS or PostgreSQL is stopped is unverified: if the plan fails on refresh, run `scripts/start.ps1` first.
+`-SubscriptionId` is mandatory and must match the current `az` subscription. `-Prefix` defaults to `agtevt`: pass it if you changed `name_prefix`. `bootstrap-state.ps1` and `preflight.ps1` also take `-Location` (default `francecentral`), and `preflight.ps1` takes `-AiLocation` (default `swedencentral`): pass them if you changed `location` or `ai_location`, which `preflight.ps1` does not read from `terraform.tfvars`. `destroy.ps1` needs the cluster and the database to be running. Whether `deploy.ps1` plans cleanly while AKS or PostgreSQL is stopped is unverified: if the plan fails on refresh, run `scripts/start.ps1` first.
 
 ## Costs
 

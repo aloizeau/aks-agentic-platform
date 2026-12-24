@@ -20,7 +20,13 @@ variable "name_prefix" {
 }
 
 variable "location" {
-  description = "Azure region for all resources."
+  description = "Azure region for everything except Foundry: cluster, network, database, vault, registry, logs."
+  type        = string
+  default     = "francecentral"
+}
+
+variable "ai_location" {
+  description = "Azure region of the Foundry account and its model deployments. Kept apart from location because model availability and AKS capacity differ by region."
   type        = string
   default     = "swedencentral"
 }

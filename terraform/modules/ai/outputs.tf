@@ -1,5 +1,6 @@
 output "foundry_account_id" { value = azurerm_cognitive_account.foundry.id }
 output "foundry_account_name" { value = azurerm_cognitive_account.foundry.name }
+output "location" { value = azurerm_cognitive_account.foundry.location }
 output "foundry_project_name" { value = azurerm_cognitive_account_project.main.name }
 
 output "models" {

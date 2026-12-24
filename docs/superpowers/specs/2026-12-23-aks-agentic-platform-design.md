@@ -95,7 +95,7 @@ Il remplace le dépôt de Genève (`agentic-ai-azure-and-beyond-geneve-2026`) po
 - Scripts PowerShell.
 - Pas de bascule silencieuse du modèle local.
 - `gpt-high` pointe sur `gpt-6-sol` (outils disponibles en Chat Completions).
-- Région : Sweden Central pour tout.
+- Régions : France Central pour le cluster et le reste de la plateforme, Sweden Central pour Foundry seulement (variable `ai_location`). Choix initial « Sweden Central pour tout » abandonné après l'essai du 24 décembre 2026 : Azure refusait la création de clusters AKS en Sweden Central (`AKSCapacityHeavyUsage`). Les appels du cluster vers les modèles traversent donc deux régions de l'Union européenne.
 - Utilisateurs : Antoine, Alexandre et quelques testeurs affectés à la main, dans le seul tenant d'Antoine. La plateforme n'a pas à tourner le jour du talk.
 - Le cluster est arrêté par défaut entre deux séances : `stop.ps1` et `start.ps1` sont des chemins de premier rang, et Terraform doit tolérer un cluster et une base arrêtés (phase 2 non rafraîchie).
 - Commits au nom d'Antoine LOIZEAU ; versions épinglées ; aucun `apply` sans accord.

@@ -14,6 +14,7 @@ Exit code 1 when a blocking check fails, 0 otherwise (warnings included).
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Every script takes -WhatIf; this one only reads.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Prefix', Justification = 'Used inside the script blocks of the checks.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Location', Justification = 'Used inside the script blocks of the checks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AiLocation', Justification = 'Used inside the script blocks of the checks.')]
 param(
     [Parameter(Mandatory)]
     [ValidatePattern('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')]
@@ -23,7 +24,11 @@ param(
     [string]$Prefix = 'agtevt',
 
     [ValidatePattern('^[a-z0-9]+$')]
-    [string]$Location = 'swedencentral'
+    [string]$Location = 'francecentral',
+
+    # Region of the Foundry account (ai_location in Terraform).
+    [ValidatePattern('^[a-z0-9]+$')]
+    [string]$AiLocation = 'swedencentral'
 )
 
 Set-StrictMode -Version Latest
@@ -132,8 +137,8 @@ Invoke-Check 'Quota vCPU' {
 Invoke-Check 'Modèles Foundry' {
     $models = @(Get-ModelDeployment)
     if (-not $models) { throw 'model_deployments introuvable dans terraform.tfvars et variables.tf.' }
-    $catalog = @(Get-AzJson cognitiveservices model list --location $Location)
-    $usage = @(Get-AzJson cognitiveservices usage list --location $Location)
+    $catalog = @(Get-AzJson cognitiveservices model list --location $AiLocation)
+    $usage = @(Get-AzJson cognitiveservices usage list --location $AiLocation)
 
     # What the platform already deployed counts as available on a second run.
     $deployed = @()
@@ -147,7 +152,7 @@ Invoke-Check 'Modèles Foundry' {
             @($_['model']['skus'] | ForEach-Object { $_['name'] }) -contains $model['sku_name']
         }
         if (-not $found) {
-            Add-Result 'Échec' $label "absent du catalogue de $Location"
+            Add-Result 'Échec' $label "absent du catalogue de $AiLocation"
             continue
         }
 

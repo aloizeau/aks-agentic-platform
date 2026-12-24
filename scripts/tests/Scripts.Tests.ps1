@@ -409,6 +409,17 @@ Describe 'Scripts' {
             $output | Should -Match 'gpt-5\.6'
         }
 
+        It 'checks the cluster in the platform region and the models in the Foundry region' {
+            & $preflight -SubscriptionId $subscription
+            ($fake.calls -match '^az (aks get-versions|vm list-usage) ') | ForEach-Object { $_ | Should -Match '--location francecentral' }
+            ($fake.calls -match '^az cognitiveservices (model|usage) list ') | ForEach-Object { $_ | Should -Match '--location swedencentral' }
+
+            $fake.calls.Clear()
+            & $preflight -SubscriptionId $subscription -Location northeurope -AiLocation westeurope
+            ($fake.calls -match '^az aks get-versions ') | Should -Match '--location northeurope'
+            ($fake.calls -match '^az cognitiveservices model list ') | Should -Match '--location westeurope'
+        }
+
         It 'returns 1 when 1.37 is missing' {
             $fake.aksVersions = '{"values":[{"version":"1.36"}]}'
             & $preflight -SubscriptionId $subscription

@@ -22,7 +22,7 @@ param(
     [string]$Prefix = 'agtevt',
 
     [ValidatePattern('^[a-z0-9]+$')]
-    [string]$Location = 'swedencentral'
+    [string]$Location = 'francecentral'
 )
 
 Set-StrictMode -Version Latest

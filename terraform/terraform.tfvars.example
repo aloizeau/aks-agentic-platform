@@ -23,7 +23,8 @@ aks_api_authorized_ip_ranges = ["203.0.113.10/32"]
 # Naming and location
 # -----------------------------------------------------------------------------
 # name_prefix = "agtevt" # 3-10 lowercase alphanumeric characters
-# location    = "swedencentral"
+# location    = "francecentral" # everything except Foundry
+# ai_location = "swedencentral" # Foundry account and model deployments
 # tags = {
 #   project   = "aks-agentic-platform"
 #   event     = "paris-2027-02"

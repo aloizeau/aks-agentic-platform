@@ -23,8 +23,9 @@ module "foundation" {
 module "ai" {
   source = "./modules/ai"
 
-  base                = local.base
-  location            = var.location
+  base = local.base
+  # Foundry lives in its own region; it stays in the platform resource group.
+  location            = var.ai_location
   resource_group_name = module.foundation.resource_group_name
   tags                = local.tags
   log_analytics_id    = module.foundation.log_analytics_workspace_id

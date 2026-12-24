@@ -52,6 +52,12 @@ run "defaults" {
     condition     = output.cluster_name == "aks-agtevt" && output.key_vault_name == "kv-agtevt" && output.postgres_server_name != null
     error_message = "The outputs must expose the names of the cluster, the vault and the server."
   }
+  # The cluster region had no AKS capacity for new clusters; the models are
+  # only deployed in the Foundry region. The two must be set apart.
+  assert {
+    condition     = output.location == "francecentral" && output.foundry_location == "swedencentral"
+    error_message = "By default the platform is in francecentral and Foundry in swedencentral."
+  }
   assert {
     condition     = output.tenant_id == "00000000-0000-0000-0000-000000000000"
     error_message = "tenant_id must be the tenant of the identity running Terraform."
