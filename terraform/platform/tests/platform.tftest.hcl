@@ -67,6 +67,7 @@ variables {
   token_limit_per_user_per_hour     = null
   request_limit_per_user_per_minute = null
   metrics_user_label                = null
+  model_prices                      = null
   local_model                       = null
   scaleway_model                    = null
 }
@@ -231,4 +232,70 @@ run "base_releases" {
     ])
     error_message = "Every release pins its version, waits, rolls back on failure and creates its namespace."
   }
+}
+
+run "gateway_release" {
+  command = plan
+
+  variables {
+    token_limit_per_user_per_hour     = 5000000
+    request_limit_per_user_per_minute = 30
+    metrics_user_label                = false
+    model_prices                      = { gpt-high = { input = "5.00", output = "30.00" } }
+  }
+
+  assert {
+    condition = (
+      helm_release.gateway.name == "gateway" &&
+      helm_release.gateway.namespace == "agentgateway-system" &&
+      helm_release.gateway.repository == null &&
+      endswith(helm_release.gateway.chart, "/charts/gateway") &&
+      helm_release.gateway.version == yamldecode(file("${helm_release.gateway.chart}/Chart.yaml")).version &&
+      helm_release.gateway.wait == true &&
+      helm_release.gateway.atomic == true
+    )
+    error_message = "gateway must install the local chart, at its version, in agentgateway-system."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.gateway.values[0]).tenantId == "00000000-0000-0000-0000-000000000000" &&
+      yamldecode(helm_release.gateway.values[0]).gatewayApiAudience == "33333333-0000-0000-0000-000000000001" &&
+      yamldecode(helm_release.gateway.values[0]).gatewayClientId == "11111111-0000-0000-0000-000000000001"
+    )
+    error_message = "The chart must get the tenant, the API audience and the gateway identity of phase 1."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.gateway.values[0]).limits.tokensPerUserPerHour == 5000000 &&
+      yamldecode(helm_release.gateway.values[0]).limits.requestsPerUserPerMinute == 30 &&
+      yamldecode(helm_release.gateway.values[0]).metricsUserLabel == false &&
+      yamldecode(helm_release.gateway.values[0]).modelPrices.gpt-high.input == "5.00" &&
+      yamldecode(helm_release.gateway.values[0]).modelPrices.gpt-high.output == "30.00"
+    )
+    error_message = "The chart must get the limits, the metrics switch and the prices of the variables."
+  }
+}
+
+run "gateway_defaults" {
+  command = plan
+
+  assert {
+    condition = (
+      yamldecode(helm_release.gateway.values[0]).limits.tokensPerUserPerHour == 200000 &&
+      yamldecode(helm_release.gateway.values[0]).limits.requestsPerUserPerMinute == 60 &&
+      yamldecode(helm_release.gateway.values[0]).metricsUserLabel == true &&
+      length(yamldecode(helm_release.gateway.values[0]).modelPrices) == 0
+    )
+    error_message = "By default the chart gets the documented limits and no price."
+  }
+}
+
+run "model_prices_are_decimal_strings" {
+  command = plan
+
+  variables {
+    model_prices = { gpt-high = { input = "5,00", output = "30.00" } }
+  }
+
+  expect_failures = [var.model_prices]
 }

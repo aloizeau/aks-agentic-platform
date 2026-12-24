@@ -1,0 +1,26 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: ai-gateway
+  namespace: {{ .Release.Namespace }}
+spec:
+  service:
+    spec:
+      # The default is LoadBalancer, which would publish the gateway.
+      type: ClusterIP
+  # agentgateway creates this ServiceAccount and names it after the Gateway: it
+  # is the subject the federated credential of phase 1 trusts.
+  serviceAccount:
+    metadata:
+      annotations:
+        azure.workload.identity/client-id: {{ .Values.gatewayClientId | quote }}
+  deployment:
+    spec:
+      template:
+        metadata:
+          labels:
+            azure.workload.identity/use: "true"
+  modelCatalog:
+    sources:
+      - configMap:
+          name: model-costs

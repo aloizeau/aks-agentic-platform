@@ -1,0 +1,48 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tenantId", "gatewayApiAudience", "gatewayClientId", "limits", "metricsUserLabel", "modelPrices"],
+  "definitions": {
+    "guid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "usdPerMillionTokens": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+)?$"
+    }
+  },
+  "properties": {
+    "tenantId": { "$ref": "#/definitions/guid" },
+    "gatewayApiAudience": { "$ref": "#/definitions/guid" },
+    "gatewayClientId": { "$ref": "#/definitions/guid" },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tokensPerUserPerHour", "requestsPerUserPerMinute"],
+      "properties": {
+        "tokensPerUserPerHour": { "$ref": "#/definitions/limit" },
+        "requestsPerUserPerMinute": { "$ref": "#/definitions/limit" }
+      }
+    },
+    "metricsUserLabel": { "type": "boolean" },
+    "modelPrices": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["input", "output"],
+        "properties": {
+          "input": { "$ref": "#/definitions/usdPerMillionTokens" },
+          "output": { "$ref": "#/definitions/usdPerMillionTokens" }
+        }
+      }
+    }
+  }
+}

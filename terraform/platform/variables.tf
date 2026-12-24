@@ -107,3 +107,22 @@ variable "metrics_user_label" {
   default     = true
   nullable    = false
 }
+
+variable "model_prices" {
+  description = "Price of the models in the gateway cost metrics, by deployment name: USD per million tokens, as decimal strings. The gateway looks up the model name returned by Azure first: to override a model its built-in catalog already prices, add that name too. Empty: built-in catalog only."
+  type = map(object({
+    input  = string
+    output = string
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = alltrue(flatten([
+      for price in values(var.model_prices) : [
+        for usd in [price.input, price.output] : can(regex("^[0-9]+(\\.[0-9]+)?$", usd))
+      ]
+    ]))
+    error_message = "model_prices needs decimal strings, for example { input = \"2.00\", output = \"12.00\" }."
+  }
+}

@@ -1,0 +1,22 @@
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: models-rate-limit
+  namespace: {{ .Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: models
+  traffic:
+    rateLimit:
+      # Counted in memory by each proxy replica: N replicas allow up to N times
+      # the limit, and a restart resets it.
+      local:
+        # int64: Helm would print a value over 999999 as 1e+06.
+        - tokens: {{ .Values.limits.tokensPerUserPerHour | int64 }}
+          unit: Hours
+          key: jwt.oid
+        - requests: {{ .Values.limits.requestsPerUserPerMinute | int64 }}
+          unit: Minutes
+          key: jwt.oid

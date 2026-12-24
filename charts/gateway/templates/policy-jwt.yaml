@@ -1,0 +1,22 @@
+{{- $authority := printf "https://login.microsoftonline.com/%s" .Values.tenantId -}}
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: models-jwt
+  namespace: {{ .Release.Namespace }}
+spec:
+  # The route, not the Gateway: other routes bring their own authentication.
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: models
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      providers:
+        - issuer: {{ printf "%s/v2.0" $authority | quote }}
+          audiences:
+            - {{ .Values.gatewayApiAudience | quote }}
+          jwks:
+            remote:
+              url: {{ printf "%s/discovery/v2.0/keys" $authority | quote }}

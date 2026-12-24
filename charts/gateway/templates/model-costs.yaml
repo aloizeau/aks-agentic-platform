@@ -1,0 +1,12 @@
+{{- $models := dict -}}
+{{- range $name, $price := .Values.modelPrices -}}
+{{- $_ := set $models $name (dict "rates" (dict "input" $price.input "output" $price.output)) -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-costs
+  namespace: {{ .Release.Namespace }}
+data:
+  # Merged by the proxy over its built-in catalog.
+  catalog.json: {{ dict "providers" (dict "azure" (dict "models" $models)) | toJson | quote }}

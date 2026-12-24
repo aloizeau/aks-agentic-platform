@@ -1,0 +1,19 @@
+{{- if .Values.metricsUserLabel -}}
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: gateway-metrics
+  namespace: {{ .Release.Namespace }}
+spec:
+  # frontend settings apply to a Gateway only.
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: ai-gateway
+  frontend:
+    metrics:
+      attributes:
+        add:
+          - name: user
+            expression: 'default(jwt.preferred_username, default(jwt.oid, "anonymous"))'
+{{- end }}
