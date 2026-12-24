@@ -8,6 +8,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
 $script:terraformDirectory = Join-Path $PSScriptRoot '..' 'terraform'
+# The cluster platform: a second root module, with its own state.
+$script:platformDirectory = Join-Path $script:terraformDirectory 'platform'
 
 # Filled by Confirm-Subscription: values replaced in everything displayed, and
 # the subscription every later az call is pinned to.
@@ -79,11 +81,19 @@ function Invoke-Az { Invoke-External -Tool az -Arguments (Add-Subscription $args
 
 function Invoke-Kubectl { Invoke-External -Tool kubectl -Arguments $args -Show }
 
-# Runs Terraform in the root module. -Show displays the output as it comes.
+# Runs Terraform in the Azure root module, or in the platform root with
+# -Platform. -Show displays the output as it comes.
 function Invoke-Terraform {
-    param([Parameter(Mandatory)][string[]]$Arguments, [switch]$Show)
+    param([Parameter(Mandatory)][string[]]$Arguments, [switch]$Show, [switch]$Platform)
 
-    Invoke-External -Tool terraform -Arguments (@("-chdir=$script:terraformDirectory") + $Arguments) -Show:$Show
+    $directory = if ($Platform) { $script:platformDirectory } else { $script:terraformDirectory }
+    Invoke-External -Tool terraform -Arguments (@("-chdir=$directory") + $Arguments) -Show:$Show
+}
+
+function Initialize-Terraform {
+    param([switch]$Show, [switch]$Platform)
+
+    Invoke-Terraform -Arguments 'init', '-input=false', '-backend-config=backend.hcl' -Show:$Show -Platform:$Platform
 }
 
 # Returns the JSON answer of az as objects (hashtables).
@@ -129,15 +139,21 @@ function Assert-ResourceGroupOwned {
 }
 
 # Reads a saved plan, checks every resource group it touches, and returns the
-# changes it makes.
+# changes it makes. The platform root (-Platform) declares no Azure resource:
+# any change to one is refused.
 function Get-PlanChange {
-    param([Parameter(Mandatory)][string]$PlanFile, [Parameter(Mandatory)][string]$Prefix)
+    param([Parameter(Mandatory)][string]$PlanFile, [Parameter(Mandatory)][string]$Prefix, [switch]$Platform)
 
-    $plan = (Invoke-Terraform -Arguments 'show', '-json', $PlanFile) -join "`n" | ConvertFrom-Json -AsHashtable
+    $plan = (Invoke-Terraform -Arguments 'show', '-json', $PlanFile -Platform:$Platform) -join "`n" |
+        ConvertFrom-Json -AsHashtable
     foreach ($resource in @($plan['resource_changes'])) {
         if ($null -eq $resource) { continue }
         $actions = @($resource['change']['actions'])
         if (-not ($actions | Where-Object { $_ -notin 'no-op', 'read' })) { continue }
+
+        if ($Platform -and $resource['type'] -match '^(azurerm|azapi|azuread)_') {
+            throw "Refus : le plan de la plateforme touche la ressource Azure « $($resource['address']) », alors que terraform/platform n'en déclare aucune."
+        }
 
         foreach ($side in $resource['change']['before'], $resource['change']['after']) {
             if ($null -eq $side) { continue }
@@ -154,6 +170,57 @@ function Get-PlanChange {
     }
 }
 
+# Says what a plan does, and refuses a destruction without -AllowDestroy.
+function Assert-PlanDestroyAllowed {
+    param([object[]]$Changes, [switch]$AllowDestroy)
+
+    $destroyed = @($Changes | Where-Object { $_.Actions -contains 'delete' })
+    $created = @($Changes | Where-Object { $_.Actions -contains 'create' -and $_.Actions -notcontains 'delete' })
+    $updated = @($Changes | Where-Object { $_.Actions -contains 'update' })
+    Write-Information "Plan : $($created.Count) à créer, $($updated.Count) à modifier, $($destroyed.Count) à détruire ou remplacer." -InformationAction Continue
+
+    if ($destroyed -and -not $AllowDestroy) {
+        $list = $destroyed.Address -join "`n  "
+        throw "Le plan détruit ou remplace des ressources :`n  $list`nRelisez-le, puis relancez avec -AllowDestroy si c'est voulu."
+    }
+}
+
+function Get-ClusterPowerState {
+    param([Parameter(Mandatory)][string]$Prefix)
+
+    (Invoke-Az aks show --resource-group "rg-$Prefix" --name "aks-$Prefix" --query powerState.code --output tsv) -join ''
+}
+
+# The API server of a stopped cluster does not answer.
+function Assert-ClusterRunning {
+    param([Parameter(Mandatory)][string]$Prefix)
+
+    $state = Get-ClusterPowerState -Prefix $Prefix
+    if ($state -ne 'Running') {
+        throw "Le cluster aks-$Prefix n'est pas démarré (état : $state). Lancez start.ps1, puis relancez ce script."
+    }
+}
+
+# True when nothing of the platform is deployed. Fails closed: a state that
+# cannot be read counts as not empty.
+function Test-PlatformStateEmpty {
+    $configured = Test-Path (Join-Path $script:platformDirectory 'backend.hcl')
+    # Neither backend nor working directory: the platform was never deployed.
+    if (-not $configured -and -not (Test-Path (Join-Path $script:platformDirectory '.terraform'))) { return $true }
+
+    try {
+        if ($configured) { $null = Initialize-Terraform -Platform }
+        $addresses = @(Invoke-Terraform -Platform -Arguments 'state', 'list')
+    } catch {
+        # Configured but never applied: there is no state blob yet.
+        if ("$_" -match 'No state file was found') { return $true }
+        Write-Information "Impossible de lire l'état de la plateforme, considéré comme non vide : $_" -InformationAction Continue
+        return $false
+    }
+    # Data sources are only reads: there is nothing to destroy behind them.
+    -not ($addresses | Where-Object { $_ -and $_ -notmatch '^data\.' })
+}
+
 function Get-MissingResourceProvider {
     $registered = @(Get-AzJson provider list | Where-Object { $_['registrationState'] -eq 'Registered' } |
             ForEach-Object { $_['namespace'] })
@@ -161,4 +228,5 @@ function Get-MissingResourceProvider {
 }
 
 Export-ModuleMember -Function Invoke-Az, Invoke-Kubectl, Invoke-Terraform, Get-AzJson, Confirm-Subscription,
-Assert-Tool, Get-TerraformOutput, Assert-ResourceGroupOwned, Get-PlanChange, Get-MissingResourceProvider
+Assert-Tool, Get-TerraformOutput, Assert-ResourceGroupOwned, Get-PlanChange, Get-MissingResourceProvider,
+Initialize-Terraform, Assert-PlanDestroyAllowed, Get-ClusterPowerState, Assert-ClusterRunning, Test-PlatformStateEmpty

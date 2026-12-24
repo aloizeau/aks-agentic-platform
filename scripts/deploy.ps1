@@ -34,22 +34,13 @@ Write-Information "Abonnement courant : $($account.Name)" -InformationAction Con
 
 $planFile = 'deploy.tfplan'
 try {
-    Invoke-Terraform -Arguments 'init', '-input=false', '-backend-config=backend.hcl' -Show
+    Initialize-Terraform -Show
     # -var wins over terraform.tfvars: Terraform acts on the confirmed subscription.
     # The id as az writes it: another case would change IDs built from it.
-    Invoke-Terraform -Arguments 'plan', '-input=false', '-var', "subscription_id=$($account.Id)",
-    '-var', 'deploy_platform=false', "-out=$planFile" -Show
+    Invoke-Terraform -Arguments 'plan', '-input=false', '-var', "subscription_id=$($account.Id)", "-out=$planFile" -Show
 
     $changes = @(Get-PlanChange -PlanFile $planFile -Prefix $Prefix)
-    $destroyed = @($changes | Where-Object { $_.Actions -contains 'delete' })
-    $created = @($changes | Where-Object { $_.Actions -contains 'create' -and $_.Actions -notcontains 'delete' })
-    $updated = @($changes | Where-Object { $_.Actions -contains 'update' })
-    Write-Information "Plan : $($created.Count) à créer, $($updated.Count) à modifier, $($destroyed.Count) à détruire ou remplacer." -InformationAction Continue
-
-    if ($destroyed -and -not $AllowDestroy) {
-        $list = $destroyed.Address -join "`n  "
-        throw "Le plan détruit ou remplace des ressources :`n  $list`nRelisez-le, puis relancez avec -AllowDestroy si c'est voulu."
-    }
+    Assert-PlanDestroyAllowed -Changes $changes -AllowDestroy:$AllowDestroy
     if (-not $changes) {
         Write-Information 'Rien à changer.' -InformationAction Continue
         return

@@ -2,9 +2,10 @@
 
 <#
 .SYNOPSIS
-Destroys the platform. The Terraform state group, rg-<Prefix>-tfstate, is kept.
+Destroys the Azure resources. The Terraform state group, rg-<Prefix>-tfstate, is kept.
 
 .DESCRIPTION
+Refuses while the cluster platform is deployed: run destroy-platform.ps1 first.
 Shows the destruction plan, then asks to type the name of the resource group.
 -WhatIf stops after the plan.
 
@@ -29,11 +30,16 @@ Assert-Tool az, terraform
 $account = Confirm-Subscription -SubscriptionId $SubscriptionId
 Write-Information "Abonnement courant : $($account.Name)" -InformationAction Continue
 
+# Destroying the cluster first would leave a platform state nothing can apply.
+if (-not (Test-PlatformStateEmpty)) {
+    throw "La plateforme du cluster est encore déployée (état de terraform/platform non vide ou illisible). Lancez d'abord destroy-platform.ps1, puis relancez ce script."
+}
+
 $planFile = 'destroy.tfplan'
 # The id as az writes it: another case would change IDs built from it.
 $variables = @('-var', "subscription_id=$($account.Id)")
 try {
-    Invoke-Terraform -Arguments 'init', '-input=false', '-backend-config=backend.hcl' -Show
+    Initialize-Terraform -Show
 
     # A partly destroyed state may have lost its outputs.
     $output = ''

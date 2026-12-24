@@ -161,19 +161,3 @@ variable "budget" {
     error_message = "budget.contact_emails needs at least one address."
   }
 }
-
-# -----------------------------------------------------------------------------
-# Platform (phase 2)
-# -----------------------------------------------------------------------------
-# Consumed from plan 2 on.
-# tflint-ignore: terraform_unused_declarations
-variable "deploy_platform" {
-  description = <<-EOT
-    Two-phase apply. false = infrastructure only (phase 1). true = also install
-    the Helm charts (phase 2). The Kubernetes and Helm providers cannot be
-    configured from resources that do not exist yet, so the first apply on an
-    empty state must run with this false.
-  EOT
-  type        = bool
-  default     = false
-}

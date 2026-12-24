@@ -49,7 +49,7 @@ try {
     Write-Information "$server est déjà démarré." -InformationAction Continue
 }
 
-if ((Get-AzJson aks show --resource-group $resourceGroup --name $cluster)['powerState']['code'] -ne 'Running') {
+if ((Get-ClusterPowerState -Prefix $Prefix) -ne 'Running') {
     Invoke-Az aks start --resource-group $resourceGroup --name $cluster
 }
 Invoke-Az aks get-credentials --resource-group $resourceGroup --name $cluster --admin --overwrite-existing

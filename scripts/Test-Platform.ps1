@@ -1,0 +1,164 @@
+﻿#Requires -Version 7.0
+
+<#
+.SYNOPSIS
+Checks, without changing anything, that the internal gateway answers as expected.
+
+.DESCRIPTION
+Reaches the ai-gateway Service through kubectl port-forward, with cluster
+credentials written to a temporary file (your kubeconfig is left alone). One OUI
+or NON line per check; exit code 1 when a check fails. The token of the signed-in
+user is never displayed. The chat check calls a gpt-light model, billed per token.
+
+.EXAMPLE
+./scripts/Test-Platform.ps1 -SubscriptionId <id>
+#>
+[CmdletBinding()]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Prefix', Justification = 'Used inside the try block.')]
+param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')]
+    [string]$SubscriptionId,
+
+    [ValidatePattern('^[a-z0-9]{3,10}$')]
+    [string]$Prefix = 'agtevt'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'Common.psm1')
+
+$script:token = ''
+$script:failed = $false
+
+# Verbose and debug streams stay off: the headers hold the token.
+function Send-Request {
+    param([Parameter(Mandatory)][string]$Path, [switch]$Authenticated, [string]$Model)
+
+    $request = @{
+        Uri                = "$script:baseUrl$Path"
+        Method             = 'Get'
+        Headers            = @{}
+        TimeoutSec         = 120
+        SkipHttpErrorCheck = $true
+        # The token must go to the port-forward, never to a proxy.
+        NoProxy            = $true
+        Verbose            = $false
+        Debug              = $false
+    }
+    if ($Authenticated) { $request.Headers['Authorization'] = "Bearer $script:token" }
+    if ($Model) {
+        $request.Method = 'Post'
+        $request.ContentType = 'application/json'
+        $request.Body = @{ model = $Model; messages = @(@{ role = 'user'; content = 'Réponds OK.' }) } | ConvertTo-Json -Depth 4
+    }
+    $response = Invoke-WebRequest @request
+    $json = $null
+    try { $json = $response.Content | ConvertFrom-Json -AsHashtable }
+    catch { $json = $null }
+    [pscustomobject]@{ Status = [int]$response.StatusCode; Json = $json }
+}
+
+# The body returns nothing on success, else what was wrong.
+function Write-Check([string]$Check, [scriptblock]$Body) {
+    try { $problem = & $Body }
+    catch { $problem = ("$_" -split "`n")[0] }
+    if (-not $problem) {
+        Write-Information "OUI  $Check" -InformationAction Continue
+        return
+    }
+    $script:failed = $true
+    if ($script:token) { $problem = "$problem".Replace($script:token, '<jeton>') }
+    Write-Information "NON  $Check : $problem" -InformationAction Continue
+}
+
+Assert-Tool az, terraform, kubectl
+$account = Confirm-Subscription -SubscriptionId $SubscriptionId
+Write-Information "Abonnement courant : $($account.Name)" -InformationAction Continue
+Assert-ResourceGroupOwned "rg-$Prefix" $Prefix
+Assert-ClusterRunning -Prefix $Prefix
+
+$null = Initialize-Terraform
+$scope = Get-TerraformOutput 'gateway_scope'
+$null = Initialize-Terraform -Platform
+$outputs = (Invoke-Terraform -Platform -Arguments 'output', '-json') -join "`n" | ConvertFrom-Json -AsHashtable
+$published = @(if ($outputs -and $outputs['published_models']) { $outputs['published_models']['value'] })
+$light = $published | Where-Object { $_ -like 'gpt-light*' } | Select-Object -First 1
+if (-not $light) {
+    throw "Aucun modèle « gpt-light » dans la sortie published_models de terraform/platform. Déployez la plateforme avec deploy-platform.ps1."
+}
+
+$tokenFailure = ''
+try {
+    $script:token = ((Invoke-Az account get-access-token --scope $scope --query accessToken --output tsv) -join '').Trim()
+    if (-not $script:token) { $tokenFailure = 'az a renvoyé un jeton vide.' }
+} catch { $tokenFailure = "$_" }
+
+$kubeconfig = [IO.Path]::GetTempFileName()
+$forwardLog = [IO.Path]::GetTempFileName()
+$forwardErrors = [IO.Path]::GetTempFileName()
+$previousKubeconfig = $env:KUBECONFIG
+$forward = $null
+try {
+    $env:KUBECONFIG = $kubeconfig
+    $null = Invoke-Az aks get-credentials --resource-group "rg-$Prefix" --name "aks-$Prefix" --admin --file $kubeconfig --overwrite-existing
+
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    $script:baseUrl = "http://127.0.0.1:$port"
+
+    # kubectl reads KUBECONFIG, which it inherits.
+    $forward = Start-Process -FilePath kubectl -PassThru -RedirectStandardOutput $forwardLog -RedirectStandardError $forwardErrors -ArgumentList @(
+        '-n', 'agentgateway-system', 'port-forward', '--address', '127.0.0.1', 'service/ai-gateway', "${port}:80")
+    for ($attempt = 1; "$(Get-Content -Raw -Path $forwardLog)" -notmatch 'Forwarding from'; $attempt++) {
+        if ($forward.HasExited -or $attempt -ge 60) {
+            throw "kubectl port-forward vers ai-gateway n'a pas démarré. $(Get-Content -Raw -Path $forwardErrors)"
+        }
+        Start-Sleep -Milliseconds 500
+    }
+
+    Write-Check 'GET /v1/models sans jeton répond 401' {
+        $status = (Send-Request '/v1/models').Status
+        if ($status -ne 401) { "réponse $status" }
+    }
+
+    if ($tokenFailure) {
+        Write-Information "Contrôles avec jeton impossibles : az n'a pas obtenu de jeton pour la portée $scope. Si l'erreur parle de consentement (AADSTS65001), l'Azure CLI n'est pas une application cliente autorisée de l'API de la passerelle.`n$tokenFailure" -InformationAction Continue
+    }
+    $withToken = [ordered]@{
+        'La liste des modèles contient les noms publiés' = {
+            $response = Send-Request '/v1/models' -Authenticated
+            if ($response.Status -ne 200) { return "réponse $($response.Status)" }
+            $listed = @(foreach ($model in $response.Json['data']) { $model['id'] })
+            $missing = @($published | Where-Object { $_ -notin $listed })
+            if ($missing) { "absent(s) : $($missing -join ', ')" }
+        }
+        "chat/completions sur $light répond 200" = {
+            $status = (Send-Request '/v1/chat/completions' -Authenticated -Model $light).Status
+            if ($status -ne 200) { "réponse $status" }
+        }
+        'Un modèle inconnu répond 404 model_not_found' = {
+            $response = Send-Request '/v1/chat/completions' -Authenticated -Model 'modele-inconnu'
+            $code = "$(try { $response.Json['error']['code'] } catch { '' })"
+            if ($response.Status -ne 404 -or $code -ne 'model_not_found') { "réponse $($response.Status) $code" }
+        }
+    }
+    foreach ($check in $withToken.GetEnumerator()) {
+        if ($tokenFailure) { Write-Check $check.Key { 'pas de jeton' } }
+        else { Write-Check $check.Key $check.Value }
+    }
+} finally {
+    if ($forward) {
+        Stop-Process -Id $forward.Id -Force -ErrorAction Ignore
+        # Windows keeps the log files open until the process is gone.
+        Wait-Process -Id $forward.Id -Timeout 5 -ErrorAction Ignore
+    }
+    $env:KUBECONFIG = $previousKubeconfig
+    # The kubeconfig holds the admin certificate of the cluster.
+    Remove-Item -Path $kubeconfig, $forwardLog, $forwardErrors -Force -ErrorAction Ignore
+}
+
+if ($script:failed) { exit 1 }
+exit 0

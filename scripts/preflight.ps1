@@ -174,6 +174,16 @@ Invoke-Check 'Modèles Foundry' {
     }
 }
 
+# The platform root pulls its charts from these registries, from this machine.
+foreach ($registry in 'quay.io', 'ghcr.io', 'registry.librechat.ai') {
+    $status = 0
+    try { $status = [int](Invoke-WebRequest -Uri "https://$registry/v2/" -TimeoutSec 5 -SkipHttpErrorCheck).StatusCode }
+    catch { Write-Verbose "$registry : $_" }
+    # 401: the registry answers and asks for a token.
+    if ($status -in 200, 401) { Add-Result 'OK' "Registre $registry" 'joignable' }
+    else { Add-Result 'Avertissement' "Registre $registry" 'ne répond pas : deploy-platform.ps1 pourrait échouer' }
+}
+
 # Only public_exposure creates Cloudflare records: without it, no token is needed.
 Invoke-Check 'CLOUDFLARE_API_TOKEN' {
     if ($env:CLOUDFLARE_API_TOKEN) {

@@ -43,7 +43,7 @@ Assert-ResourceGroupOwned $resourceGroup $Prefix
 $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($account.Id.ToLowerInvariant()))
 $storageAccount = "st${Prefix}tf" + [Convert]::ToHexString($hash).Substring(0, 8).ToLowerInvariant()
 
-if (-not $PSCmdlet.ShouldProcess("abonnement $($account.Name)", "Créer $resourceGroup, le compte de stockage $storageAccount et écrire les fichiers backend.hcl")) {
+if (-not $PSCmdlet.ShouldProcess("abonnement $($account.Name)", "Créer $resourceGroup, le compte de stockage $storageAccount et écrire les fichiers backend.hcl et state.auto.tfvars")) {
     return
 }
 

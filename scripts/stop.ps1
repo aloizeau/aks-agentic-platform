@@ -41,7 +41,7 @@ if (-not $PSCmdlet.ShouldProcess("abonnement $($account.Name)", "Arrêter le clu
     return
 }
 
-if ((Get-AzJson aks show --resource-group $resourceGroup --name $cluster)['powerState']['code'] -ne 'Stopped') {
+if ((Get-ClusterPowerState -Prefix $Prefix) -ne 'Stopped') {
     Invoke-Az aks stop --resource-group $resourceGroup --name $cluster
 }
 if ((Get-AzJson postgres flexible-server show --resource-group $resourceGroup --name $server)['state'] -ne 'Stopped') {

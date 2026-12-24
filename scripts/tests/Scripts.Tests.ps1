@@ -62,6 +62,16 @@ Describe 'Scripts' {
         $fake.gpuLimit = 36
         $fake.dasLimit = 20
         $fake.modelQuota = 100
+        $fake.stateList = @()
+        $fake.scope = 'api://fake-gateway/access_as_user'
+        $fake.published = @('gpt-high (foundry)', 'gpt-light (foundry)')
+        $fake.token = 'FAKE-TOKEN-do-not-print-4f9c'
+        $fake.anonymousStatus = 401
+        $fake.requests = [Collections.Generic.List[object]]::new()
+        $fake.requestError = $null
+        $fake.kubeconfig = $null
+        $fake.forwardOutput = 'Forwarding from 127.0.0.1:1234 -> 80'
+        $fake.registryStatus = 401
 
         Mock -ModuleName Common az {
             $line = "az $args"
@@ -74,7 +84,9 @@ Describe 'Scripts' {
                 }
                 '^az aks get-versions' { return $fake.aksVersions }
                 '^az aks nodepool list' { return $fake.pools }
-                '^az aks show' { return (@{ powerState = @{ code = $fake.aksPower } } | ConvertTo-Json) }
+                '^az aks show .*--query powerState.code' { return $fake.aksPower }
+                '^az account get-access-token' { return $fake.token }
+                '^az aks get-credentials .*--file (\S+)' { $fake.kubeconfig = $Matches[1] }
                 '^az postgres flexible-server show' { return (@{ state = $fake.pgState } | ConvertTo-Json) }
                 '^az vm list-usage' {
                     return (@(
@@ -106,17 +118,54 @@ Describe 'Scripts' {
             $line = "terraform $args"
             $fake.calls.Add($line)
             if ($line -match $fake.failOn) { Write-ExitCode 1; return $fake.failText }
-            if ($line -match '-out=(\S+)') { Set-Content -Path (Join-Path $terraformDir $Matches[1]) -Value 'plan' }
+            if ($line -match '-out=(\S+)') {
+                $planName = $Matches[1]
+                $null = $line -match '-chdir=(\S+)'
+                Set-Content -Path (Join-Path $Matches[1] $planName) -Value 'plan'
+            }
             switch -Regex ($line) {
                 ' version -json' { return '{"terraform_version":"1.14.3"}' }
                 ' show -json' { return $fake.plan }
                 ' output -raw resource_group_name' { return $fake.rgOutput }
+                ' output -raw gateway_scope' { return $fake.scope }
+                ' output -json' { return (@{ published_models = @{ value = @($fake.published) } } | ConvertTo-Json -Depth 4) }
+                ' state list' { return $fake.stateList }
             }
         }
         Mock -ModuleName Common kubectl { $fake.calls.Add("kubectl $args") }
         Mock -ModuleName Common Write-Information { $fake.messages.Add("$MessageData") }
         Mock Write-Information { $fake.messages.Add("$MessageData") }
         Mock Start-Sleep { }
+        # Nothing in the tests reaches the network or starts a process.
+        Mock Invoke-WebRequest {
+            $uri = "$Uri"
+            if ($uri -notmatch '^http://127\.0\.0\.1:') {
+                if (-not $fake.registryStatus) { throw 'No route to host.' }
+                return [pscustomobject]@{ StatusCode = $fake.registryStatus; Content = '' }
+            }
+            $authorization = if ($Headers) { $Headers['Authorization'] }
+            $model = if ($Body) { ($Body | ConvertFrom-Json).model }
+            $fake.requests.Add([pscustomobject]@{ Uri = $uri; Authorization = $authorization; Model = $model; NoProxy = [bool]$NoProxy })
+            if ($fake.requestError) { throw $fake.requestError }
+            $status = 200
+            $content = @{ data = @($fake.published | ForEach-Object { @{ id = $_ } }) }
+            if (-not $authorization) { $status = $fake.anonymousStatus }
+            elseif ($model -and $model -notin $fake.published) {
+                $status = 404
+                $content = @{ error = @{ code = 'model_not_found' } }
+            }
+            [pscustomobject]@{ StatusCode = $status; Content = ($content | ConvertTo-Json -Depth 4) }
+        }
+        Mock Start-Process {
+            $fake.calls.Add("start $FilePath $ArgumentList")
+            $fake.forwardKubeconfig = $env:KUBECONFIG
+            Set-Content -Path $RedirectStandardOutput -Value $fake.forwardOutput
+            [pscustomobject]@{ Id = 4242; HasExited = -not $fake.forwardOutput }
+        }
+        Mock Stop-Process { $fake.calls.Add("stop-process $Id") }
+        Mock Wait-Process { }
+        Mock Read-Host { $fake.typed }
+        $fake.typed = 'rg-agtevt'
     }
 
     Context 'Common.psm1' {
@@ -169,13 +218,20 @@ Describe 'Scripts' {
         It 'pins every <script> call that reaches the subscription' -ForEach @(
             @{ script = 'deploy.ps1' }, @{ script = 'stop.ps1' }, @{ script = 'start.ps1' }
             @{ script = 'preflight.ps1' }, @{ script = 'bootstrap-state.ps1' }
+            @{ script = 'deploy-platform.ps1' }, @{ script = 'destroy-platform.ps1' }, @{ script = 'Test-Platform.ps1' }
         ) {
             $fake.registered = @()
             $fake.aksPower = if ($script -eq 'start.ps1') { 'Stopped' } else { 'Running' }
             $parameters = @{ SubscriptionId = $subscription; Confirm = $false }
-            if ($script -eq 'preflight.ps1') { $parameters.Remove('Confirm') }
+            if ($script -in 'preflight.ps1', 'Test-Platform.ps1') { $parameters.Remove('Confirm') }
+            if ($script -eq 'destroy-platform.ps1') { $fake.typed = 'aks-agtevt' }
+            if ($script -like '*-platform.ps1') {
+                $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('update') @{ name = 'gateway' } @{ name = 'gateway' })
+                New-Item -ItemType Directory -Path (Join-Path $terraformDir 'platform') -Force | Out-Null
+            }
             & (Join-Path $scripts $script) @parameters
             Remove-Item -Path (Join-Path $terraformDir 'backend.hcl') -ErrorAction Ignore
+            Remove-Item -Path (Join-Path $terraformDir 'platform') -Recurse -Force -ErrorAction Ignore
 
             $calls = @($fake.calls -match '^az ' -notmatch '^az (account|ad) ')
             $calls | Should -Not -BeNullOrEmpty
@@ -185,7 +241,8 @@ Describe 'Scripts' {
 
     Context 'Every script' {
         It '<name> requires PowerShell 7' -ForEach @(
-            foreach ($file in 'Common.psm1', 'bootstrap-state.ps1', 'preflight.ps1', 'deploy.ps1', 'destroy.ps1', 'stop.ps1', 'start.ps1') {
+            foreach ($file in 'Common.psm1', 'bootstrap-state.ps1', 'preflight.ps1', 'deploy.ps1', 'destroy.ps1', 'stop.ps1', 'start.ps1',
+                'deploy-platform.ps1', 'destroy-platform.ps1', 'Test-Platform.ps1') {
                 @{ name = $file }
             }
         ) {
@@ -216,7 +273,6 @@ Describe 'Scripts' {
             $fake.calls -match ' init ' | Should -BeLike '*-backend-config=backend.hcl*'
             $plan = $fake.calls -match ' plan '
             $plan | Should -BeLike "*-var subscription_id=$subscription*"
-            $plan | Should -BeLike '*-var deploy_platform=false*'
             $register = $fake.calls.IndexOf("az provider register --namespace Microsoft.KeyVault --wait --subscription $subscription")
             $apply = $fake.calls.FindIndex({ param($c) $c -like 'terraform * apply *deploy.tfplan' })
             $register | Should -BeGreaterThan -1
@@ -280,7 +336,6 @@ Describe 'Scripts' {
         BeforeEach {
             $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'azurerm_resource_group' @('delete') @{ name = 'rg-agtevt' } $null)
             $fake.typed = 'rg-agtevt'
-            Mock Read-Host { $fake.typed }
         }
 
         It 'applies the plan it checked, then deletes it' {
@@ -326,6 +381,246 @@ Describe 'Scripts' {
         It 'throws before any terraform call on another subscription' {
             { & $destroy -SubscriptionId '99999999-9999-9999-9999-999999999999' -Confirm:$false } | Should -Throw
             $fake.calls -match '^terraform' | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'platform state' {
+        BeforeEach {
+            $script:platformDir = Join-Path $terraformDir 'platform'
+            New-Item -ItemType Directory -Path $platformDir -Force | Out-Null
+        }
+
+        AfterEach { Remove-Item -Path $platformDir -Recurse -Force -ErrorAction Ignore }
+
+        It 'is empty, without calling terraform, when the platform was never initialised' {
+            Test-PlatformStateEmpty | Should -BeTrue
+            $fake.calls | Should -BeNullOrEmpty
+        }
+
+        It 'initialises then lists when backend.hcl is there' {
+            Set-Content -Path (Join-Path $platformDir 'backend.hcl') -Value 'key = "x"'
+            Test-PlatformStateEmpty | Should -BeTrue
+            $fake.calls[0] | Should -BeLike 'terraform -chdir=*platform init -input=false -backend-config=backend.hcl'
+            $fake.calls[1] | Should -BeLike 'terraform -chdir=*platform state list'
+        }
+
+        It 'lists with the initialised backend when backend.hcl is gone' {
+            New-Item -ItemType Directory -Path (Join-Path $platformDir '.terraform') | Out-Null
+            $fake.stateList = @('helm_release.gateway')
+            Test-PlatformStateEmpty | Should -BeFalse
+            $fake.calls -match ' init ' | Should -BeNullOrEmpty
+        }
+
+        It 'ignores data sources' {
+            Set-Content -Path (Join-Path $platformDir 'backend.hcl') -Value 'key = "x"'
+            $fake.stateList = @('data.terraform_remote_state.azure', 'data.azurerm_kubernetes_cluster.this')
+            Test-PlatformStateEmpty | Should -BeTrue
+        }
+
+        It 'is empty when no state was ever written' {
+            Set-Content -Path (Join-Path $platformDir 'backend.hcl') -Value 'key = "x"'
+            $fake.failOn = 'state list'
+            $fake.failText = 'No state file was found!'
+            Test-PlatformStateEmpty | Should -BeTrue
+        }
+
+        It 'is not empty, and says why, when <step> fails' -ForEach @(@{ step = 'init' }, @{ step = 'state list' }) {
+            Set-Content -Path (Join-Path $platformDir 'backend.hcl') -Value 'key = "x"'
+            $fake.failOn = " $step"
+            Test-PlatformStateEmpty | Should -BeFalse
+            $fake.messages -join "`n" | Should -Match 'boom'
+        }
+
+        It 'makes destroy.ps1 refuse, naming destroy-platform.ps1, without any destructive terraform call' {
+            Set-Content -Path (Join-Path $platformDir 'backend.hcl') -Value 'key = "x"'
+            $fake.stateList = @('helm_release.gateway')
+            { & (Join-Path $scripts 'destroy.ps1') -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*destroy-platform.ps1*'
+            $fake.calls -match ' (plan|apply|destroy) ' | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Cluster power state' {
+        It 'reads it from the cluster of the prefix, in the confirmed subscription' {
+            $null = Confirm-Subscription -SubscriptionId $subscription
+            $fake.aksPower = 'Stopped'
+            Get-ClusterPowerState -Prefix 'agtevt' | Should -Be 'Stopped'
+            $fake.calls[-1] | Should -Be "az aks show --resource-group rg-agtevt --name aks-agtevt --query powerState.code --output tsv --subscription $subscription"
+        }
+    }
+
+    Context 'platform scripts' {
+        BeforeEach {
+            $script:platformDir = Join-Path $terraformDir 'platform'
+            New-Item -ItemType Directory -Path $platformDir -Force | Out-Null
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('create') $null @{ name = 'gateway' })
+        }
+
+        AfterEach { Remove-Item -Path $platformDir -Recurse -Force -ErrorAction Ignore }
+
+        It '<script> refuses a stopped cluster before any terraform plan' -ForEach @(
+            @{ script = 'deploy-platform.ps1' }, @{ script = 'destroy-platform.ps1' }
+        ) {
+            $fake.aksPower = 'Stopped'
+            { & (Join-Path $scripts $script) -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*start.ps1*'
+            $fake.calls -match '^terraform .* (plan|apply) ' | Should -BeNullOrEmpty
+        }
+
+        It '<script> applies nothing under -WhatIf and removes the plan file' -ForEach @(
+            @{ script = 'deploy-platform.ps1' }, @{ script = 'destroy-platform.ps1' }
+        ) {
+            & (Join-Path $scripts $script) -SubscriptionId $subscription -WhatIf
+            $fake.calls -match ' plan ' | Should -HaveCount 1
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+            Should -Invoke Read-Host -Times 0
+            Get-ChildItem -Path $platformDir -Filter '*.tfplan' | Should -BeNullOrEmpty
+        }
+
+        It 'deploy-platform.ps1 applies the saved plan of the platform root, then removes it' {
+            & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match ' init ' | Should -BeLike 'terraform -chdir=*platform init -input=false -backend-config=backend.hcl'
+            $fake.calls -match ' plan ' | Should -BeLike "terraform -chdir=*platform plan -input=false -var subscription_id=$subscription -out=platform.tfplan"
+            $fake.calls -match ' apply ' | Should -BeLike 'terraform -chdir=*platform apply -input=false platform.tfplan'
+            Join-Path $platformDir 'platform.tfplan' | Should -Not -Exist
+        }
+
+        It 'deploy-platform.ps1 removes the plan file after a failed apply' {
+            $fake.failOn = ' apply '
+            { & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -Confirm:$false } | Should -Throw
+            Join-Path $platformDir 'platform.tfplan' | Should -Not -Exist
+        }
+
+        It 'deploy-platform.ps1 refuses a destruction without -AllowDestroy, and accepts it with' {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'kubernetes_labels' @('delete') @{ id = 'x' } $null)
+            $deployPlatform = Join-Path $scripts 'deploy-platform.ps1'
+            { & $deployPlatform -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*-AllowDestroy*'
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+            & $deployPlatform -SubscriptionId $subscription -AllowDestroy -Confirm:$false
+            $fake.calls -match ' apply ' | Should -HaveCount 1
+        }
+
+        It '<script> stops on any change to an Azure resource' -ForEach @(
+            @{ script = 'deploy-platform.ps1' }, @{ script = 'destroy-platform.ps1' }
+        ) {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'azurerm_resource_group' @('delete') @{ name = 'rg-agtevt' } $null)
+            { & (Join-Path $scripts $script) -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*azurerm_resource_group.this*'
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+        }
+
+        It 'destroy-platform.ps1 applies the checked plan after the cluster name is typed' {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('delete') @{ name = 'gateway' } $null)
+            $fake.typed = 'aks-agtevt'
+            & (Join-Path $scripts 'destroy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match ' plan ' | Should -BeLike "*platform plan -destroy -input=false -out=platform-destroy.tfplan -var subscription_id=$subscription"
+            $fake.calls -match ' apply ' | Should -BeLike 'terraform -chdir=*platform apply -input=false platform-destroy.tfplan'
+            $fake.calls -match ' destroy ' | Should -BeNullOrEmpty
+            Join-Path $platformDir 'platform-destroy.tfplan' | Should -Not -Exist
+        }
+
+        It 'destroy-platform.ps1 destroys nothing when the typed name differs' {
+            $fake.typed = 'aks-agtev'
+            { & (Join-Path $scripts 'destroy-platform.ps1') -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*rien n''a été détruit*'
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Test-Platform.ps1' {
+        BeforeAll { $script:testPlatform = Join-Path $scripts 'Test-Platform.ps1' }
+
+        BeforeEach {
+            $script:previousKubeconfig = $env:KUBECONFIG
+            $env:KUBECONFIG = 'own-kubeconfig'
+        }
+
+        AfterEach { $env:KUBECONFIG = $previousKubeconfig }
+
+        It 'returns 0 with one OUI line per check, through a port-forward and a temporary kubeconfig' {
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+            @($fake.messages -match '^OUI ') | Should -HaveCount 4
+            $fake.messages -match '^NON ' | Should -BeNullOrEmpty
+
+            $fake.calls -match 'get-access-token' | Should -BeLike "*--scope $($fake.scope) *"
+            $fake.calls -match 'get-credentials' | Should -BeLike '*--admin*--file *'
+            $fake.calls -match '^start ' | Should -BeLike 'start kubectl *-n agentgateway-system port-forward*service/ai-gateway *:80'
+            $fake.forwardKubeconfig | Should -Be $fake.kubeconfig
+            $fake.requests | Should -HaveCount 4
+            $fake.requests[0].Authorization | Should -BeNullOrEmpty
+            $fake.requests[2].Model | Should -Be 'gpt-light (foundry)'
+            $fake.requests.NoProxy | Should -Not -Contain $false
+
+            $fake.calls | Should -Contain 'stop-process 4242'
+            $fake.kubeconfig | Should -Not -Exist
+            $env:KUBECONFIG | Should -Be 'own-kubeconfig'
+        }
+
+        It 'returns 1 when /v1/models answers 200 without a token' {
+            $fake.anonymousStatus = 200
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            @($fake.messages -match '^NON ') | Should -HaveCount 1
+        }
+
+        It 'returns 1 when a published model is not listed' {
+            $fake.published = @('gpt-light (foundry)')
+            Mock Invoke-WebRequest { [pscustomobject]@{ StatusCode = 200; Content = '{"data":[]}' } }
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            $fake.messages -match '^NON .*gpt-light \(foundry\)' | Should -Not -BeNullOrEmpty
+        }
+
+        It 'never writes the token, even with -Verbose and -Debug and a failing request that quotes it' {
+            foreach ($failure in $null, "refused: Bearer $($fake.token)") {
+                $fake.requestError = $failure
+                $streams = & $testPlatform -SubscriptionId $subscription -Verbose -Debug *>&1 | Out-String
+                "$streams`n$($fake.messages -join "`n")`n$($fake.calls -join "`n")" | Should -Not -Match $fake.token
+            }
+            $fake.requests.Authorization | Should -Contain "Bearer $($fake.token)"
+        }
+
+        It 'says why the token checks could not run, counts them as NON and returns 1' {
+            $fake.failOn = 'get-access-token'
+            $fake.failText = 'AADSTS65001: consent required'
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            @($fake.messages -match '^OUI ') | Should -HaveCount 1
+            @($fake.messages -match '^NON ') | Should -HaveCount 3
+            $fake.messages -join "`n" | Should -Match 'jeton(.|\n)*AADSTS65001'
+        }
+
+        It 'stops the port-forward and deletes the temporary kubeconfig when a check throws' {
+            $fake.requestError = 'connection reset'
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            $fake.calls | Should -Contain 'stop-process 4242'
+            $fake.kubeconfig | Should -Not -Exist
+            $env:KUBECONFIG | Should -Be 'own-kubeconfig'
+        }
+
+        It 'cleans up when the port-forward does not start' {
+            $fake.forwardOutput = ''
+            { & $testPlatform -SubscriptionId $subscription } | Should -Throw '*port-forward*'
+            $fake.calls | Should -Contain 'stop-process 4242'
+            $fake.kubeconfig | Should -Not -Exist
+        }
+
+        It 'fails clearly when no published model starts with gpt-light' {
+            $fake.published = @('gpt-high (foundry)')
+            { & $testPlatform -SubscriptionId $subscription } | Should -Throw '*gpt-light*'
+            $fake.calls -match '^start ' | Should -BeNullOrEmpty
+        }
+
+        It 'refuses a stopped cluster' {
+            $fake.aksPower = 'Stopped'
+            { & $testPlatform -SubscriptionId $subscription } | Should -Throw '*start.ps1*'
+        }
+    }
+
+    Context 'Repository' {
+        It 'no longer mentions the removed phase switch under scripts/ and terraform/' {
+            $repository = Join-Path $PSScriptRoot '..' '..'
+            $files = Get-ChildItem -Path (Join-Path $repository 'scripts'), (Join-Path $repository 'terraform') -Recurse -File |
+                Where-Object { $_.FullName -notmatch '[\\/]\.terraform[\\/]' -and $_.Name -ne 'terraform.tfvars' }
+            $files | Select-String -SimpleMatch ('deploy' + '_platform') | Should -BeNullOrEmpty
         }
     }
 
@@ -397,6 +692,29 @@ Describe 'Scripts' {
         AfterEach {
             $env:CLOUDFLARE_API_TOKEN = $previousToken
             Remove-Item -Path (Join-Path $terraformDir 'terraform.tfvars') -ErrorAction Ignore
+        }
+
+        It 'returns 1 when <tool> is missing' -ForEach @(@{ tool = 'helm' }, @{ tool = 'kubectl' }) {
+            Mock -ModuleName Common Get-Command { } -ParameterFilter { "$Name" -eq $tool }
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+        }
+
+        It 'asks each chart registry once, without authentication, and accepts 401' {
+            & $preflight -SubscriptionId $subscription
+            foreach ($url in 'https://quay.io/v2/', 'https://ghcr.io/v2/', 'https://registry.librechat.ai/v2/') {
+                Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { "$Uri" -eq $url -and $TimeoutSec -le 10 -and -not $Headers }
+            }
+            $fake.messages -join "`n" | Should -Not -Match 'Avertissement\s+Registre'
+        }
+
+        It 'only warns when a registry <case>' -ForEach @(
+            @{ case = 'does not answer'; status = 0 }, @{ case = 'refuses'; status = 403 }
+        ) {
+            $fake.registryStatus = $status
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+            $fake.messages -join "`n" | Should -Match 'Avertissement\s+Registre quay\.io'
         }
 
         It 'returns 0 when everything is there, without changing anything or printing the token' {
