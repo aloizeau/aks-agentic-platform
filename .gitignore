@@ -7,6 +7,7 @@ terraform/modules/**/.terraform.lock.hcl
 *.tfplan
 crash.log
 terraform/terraform.tfvars
+terraform/platform/terraform.tfvars
 *.auto.tfvars
 terraform/backend.hcl
 terraform/platform/backend.hcl

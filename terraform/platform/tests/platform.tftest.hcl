@@ -55,15 +55,20 @@ override_data {
   }
 }
 
-# The nulls and defaults keep a local terraform.tfvars, which terraform test
-# loads too, from changing what is tested.
+# Every variable is pinned so that a local terraform.tfvars, which terraform
+# test loads too, cannot change what is tested. A null gives the declared default.
 variables {
   subscription_id       = "00000000-0000-0000-0000-000000000000"
   state_resource_group  = "rg-agtevt-tfstate"
   state_storage_account = "stagtevttf00000000"
   state_container       = "tfstate"
-  local_model           = null
-  scaleway_model        = null
+
+  model_label_format                = null
+  token_limit_per_user_per_hour     = null
+  request_limit_per_user_per_minute = null
+  metrics_user_label                = null
+  local_model                       = null
+  scaleway_model                    = null
 }
 
 run "defaults" {
