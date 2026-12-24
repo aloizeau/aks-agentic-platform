@@ -1,6 +1,6 @@
 # aks-agentic-platform
 
-Terraform and PowerShell for an AI agent platform on Azure Kubernetes Service, with Microsoft Entra ID and Cloudflare DNS. It installs a model gateway (agentgateway) in front of Microsoft Foundry models, and LibreChat behind it. kagent, agentregistry and a local model served by KAITO are planned.
+Terraform and PowerShell for an AI agent platform on Azure Kubernetes Service, with Microsoft Entra ID and Cloudflare DNS. It installs a model gateway (agentgateway) in front of Microsoft Foundry models, LibreChat behind it, and kagent with two example agents that LibreChat calls as tools. agentregistry and a local model served by KAITO are planned.
 
 It accompanies the talk « Agents IA : du POC à la prod, sans perdre sa souveraineté » ("AI agents: from proof of concept to production without losing sovereignty"), Paris, 2 February 2027.
 
@@ -8,17 +8,17 @@ Author: Antoine Loizeau — Smart Cloud Architect
 
 ## Status
 
-**The Azure foundation and the cluster platform (gateway, models, LibreChat) are written. Neither has been deployed yet.**
+**The Azure foundation and the cluster platform (gateway, models, LibreChat, kagent and its agents) are written. Neither has been deployed yet.**
 
 - Both are validated only by mocked `terraform test` runs, Helm chart tests and Pester tests. See [Not verified on a real cluster](#not-verified-on-a-real-cluster).
-- The Substrate spike ([spike/](spike/README.md)) has run on a separate, temporary AKS cluster. Its results are in [spike/RESULTATS.md](spike/RESULTATS.md) (in French).
-- Nothing installs kagent, agentregistry, dashboards or a GPU model on the platform.
+- The Substrate spike ([spike/](spike/README.md)) has run on a separate, temporary AKS cluster. Its results are in [spike/RESULTATS.md](spike/RESULTATS.md) (in French). It installed kagent with the kagent CLI and never got a real model answer: it does not validate the installation described here.
+- Nothing installs agentregistry, dashboards or a GPU model on the platform.
 
 | Phase | Terraform root | Content | State |
 |---|---|---|---|
 | 1. Azure foundation | `terraform/` | Network, AKS (with the KAITO add-on), container registry, Log Analytics, private PostgreSQL, Key Vault, Foundry and model deployments, managed identities, Entra ID applications, public IP and DNS records, budget | Code written, never applied |
-| 2. Cluster platform | `terraform/platform/` | Gateway API, cert-manager, External Secrets, agentgateway, published models, LibreChat | Code written, never applied |
-| Later | | kagent and agents, agentregistry, dashboards, on-demand GPU | Planned |
+| 2. Cluster platform | `terraform/platform/` | Gateway API, cert-manager, External Secrets, agentgateway, published models, LibreChat, Agent Substrate, kagent and two agents, oauth2-proxy in front of the kagent UI (with `public_exposure`) | Code written, never applied |
+| Later | | agentregistry, dashboards, on-demand GPU | Planned |
 
 The [design document](docs/superpowers/specs/2026-12-23-aks-agentic-platform-design.md) (in French) describes the target platform, including the parts that do not exist yet.
 
@@ -38,7 +38,8 @@ Azure, Entra ID and Cloudflare:
 - It also needs permission to write budgets at subscription scope.
 - A Cloudflare zone, and an API token (Zone:Read and DNS:Edit on that zone) in the `CLOUDFLARE_API_TOKEN` environment variable. The token is needed only with `public_exposure`. Never put it in a file.
 - Quota for 12 vCPUs of the Dasv5 family in the platform region (default `francecentral`), and for the model deployments in the Foundry region (default `swedencentral`). `preflight.ps1` also warns about the A10 GPU quota, which only the planned GPU node needs.
-- Access from the workstation to the Kubernetes API server, `ghcr.io` and `quay.io`: Terraform installs the Helm charts from there.
+- Access from the workstation to the Kubernetes API server, `ghcr.io` and `quay.io`: Terraform installs the Helm charts from there. With `public_exposure`, also `oauth2-proxy.github.io`, which `preflight.ps1` does not test.
+- Outbound access from the cluster to the [image registries](SECURITY.md#image-registries). kagent also needs `github.com`, where a Job downloads a binary at the first deployment, with the host that serves GitHub release files, and Google Cloud Storage, where each node downloads gVisor (`storage.googleapis.com` is assumed: confirm on the cluster).
 
 ## Configure
 
@@ -57,8 +58,8 @@ Copy-Item terraform/terraform.tfvars.example terraform/terraform.tfvars
 | `location`, `ai_location` | Two regions. `location` (default `francecentral`) holds everything except Foundry; `ai_location` (default `swedencentral`) holds the Foundry account and the model deployments. They are apart because model availability and AKS capacity differ by region: a trial run found new AKS clusters refused in `swedencentral`. |
 | `aks_api_authorized_ip_ranges` | **The Kubernetes API server is open to the whole internet until this is set.** Use your own public IP ranges, including that of the workstation that runs `deploy-platform.ps1`; the sample value lets nobody in. |
 | `budget` | **There is no budget and no cost alert until this block is uncommented.** See [Budget](#budget). |
-| `public_exposure` | Off by default. Set it to create the static public IP, the DNS records and the portal application. |
-| `model_deployments` | Three aliases: `gpt-high`, `gpt-medium` and `gpt-light`, on GPT-6 models by default. |
+| `public_exposure` | Off by default. Set it to create the static public IP, the DNS records and the portal application, which signs users in to the kagent UI. |
+| `model_deployments` | Three aliases: `gpt-high`, `gpt-medium` and `gpt-light`, on GPT-6 models by default. The default agents call `gpt-medium`: without it, set `agents` too (below). |
 | `authorized_principal_object_ids` | Users or groups allowed to sign in, besides the identity running Terraform. |
 
 If the subscription has no GPT-6 quota, uncomment the `model_deployments` block of [terraform.tfvars.example](terraform/terraform.tfvars.example): it falls back to gpt-5.6 and keeps the same keys and aliases.
@@ -76,10 +77,14 @@ Nothing is required: every variable below has a default. To change one, create `
 | `request_limit_per_user_per_minute` | `60` | Requests each user may send per minute |
 | `metrics_user_label` | `true` | Labels the gateway metrics with the user, one time series per user |
 | `model_prices` | `{}` | Prices of the Foundry models in the cost metrics, in USD per million tokens. Empty: the catalog built into the gateway |
+| `kagent_enabled` | `true` | Installs Agent Substrate, kagent, the agents and, with `public_exposure`, the kagent UI. `false`: the gateway and LibreChat only |
+| `agents` | `platform-guide` and `cluster-observer` | The agents to publish, 1 to 16. See [Agents](#agents) |
+| `agent_token_limit_per_hour` | `200000` | Tokens each agent may consume per hour, all its callers together |
+| `mcp_request_limit_per_user_per_minute` | `30` | Requests each user may send per minute to the agents' MCP endpoint, `/mcp` |
 
 The other four variables are not for this file: the scripts pass `subscription_id`, and `bootstrap-state.ps1` writes `state_resource_group`, `state_storage_account` and `state_container` to `terraform/platform/state.auto.tfvars`, also ignored by git.
 
-Keep a copy of `terraform/platform/terraform.tfvars` for other workstations. Without it, the next `deploy-platform.ps1` removes the optional models. The plan shows this as an update, so the script does not ask for `-AllowDestroy`.
+Keep a copy of `terraform/platform/terraform.tfvars` for other workstations. Without it, the next `deploy-platform.ps1` removes the optional models and puts the default agents back. The plan shows this as an update, so the script does not ask for `-AllowDestroy`. If the file held `kagent_enabled = false`, that run also installs kagent.
 
 ## Published models
 
@@ -120,6 +125,55 @@ scaleway_model = {
 az keyvault secret set --vault-name kv-<prefix> --name scaleway-api-key --value <api-key> --output none
 ```
 
+## Agents
+
+With `kagent_enabled` (on by default), the platform installs [kagent](https://github.com/kagent-dev/kagent) and publishes two agents. Both answer in French and call `gpt-medium` through the internal gateway, with a short-lived token that Agent Substrate signs: they have no API key.
+
+| Agent | What it does | Tools |
+|---|---|---|
+| `platform-guide` | Explains the architecture of the platform, from its instructions alone | None |
+| `cluster-observer` | Describes the state of the namespaces `kagent`, `agentgateway-system` and `librechat`. It has no access to the others, nor to the nodes | `k8s_get_resources`, `k8s_describe_resource`, `k8s_get_events` |
+
+An agent is put to sleep as soon as it has answered, and resumes at the next message.
+
+### Choose the agents
+
+Set `agents` in `terraform/platform/terraform.tfvars`, then run `deploy-platform.ps1`. **Your map replaces the default one**: copy the two default agents from [variables.tf](terraform/platform/variables.tf) if you want to keep them.
+
+```hcl
+agents = {
+  release-notes = {
+    description   = "Rewrites technical changes as short release notes."
+    system_prompt = <<-EOT
+      You rewrite technical changes as release notes, in at most five lines.
+      If information is missing, ask for it.
+    EOT
+    model_alias = "gpt-light"
+  }
+}
+```
+
+- The name is a DNS label of at most 40 characters. `description` is what callers read in the list of agents.
+- `model_alias` (default `gpt-medium`) is an alias of `model_deployments`, or the `name` of `local_model` or `scaleway_model`. An unknown alias fails the plan, with the list of the published ones.
+- `tools` (default: none) lists tools of the kagent tool server. It runs in read-only mode with its Kubernetes tools only, and its rights are limited to the same three namespaces. `k8s_get_pod_logs` is among its tools: logs may hold personal data.
+
+After a deployment, `terraform -chdir=terraform/platform output agents` lists the names.
+
+### Call an agent from LibreChat
+
+LibreChat sees the agents as the tools of one MCP server, `kagent`. In a conversation, enable `kagent` among the MCP servers (where exactly in the interface: confirm on the cluster), choose a model that can call tools, then ask for example: "List the agents, then ask platform-guide how the platform limits tokens."
+
+The gateway publishes only two of the tools of kagent: `list_agents` and `invoke_agent`. It checks the token of the signed-in user, as it does for the models. An answer that takes more than 300 seconds is cut off.
+
+### kagent UI
+
+With `public_exposure` and `kagent_enabled`, the UI of kagent is on `https://kagent.<subdomain>.<zone>`, behind oauth2-proxy and Entra ID. The users and groups that may sign in to LibreChat may sign in here too.
+
+- **The session lasts 55 minutes**, less than the token it relies on. The browser then goes back through Entra ID, which should be silent while the Entra ID session is alive (confirm on the cluster).
+- **Every signed-in user can create, change and delete agents there**, and use all the tools of kagent: see [SECURITY.md](SECURITY.md#kagent-ui).
+- What the UI changes on an agent that Terraform publishes is not visible in a Terraform plan.
+- Without `public_exposure` the UI is not usable: kagent refuses a request without a user token, and a port-forward adds none.
+
 ## Deploy
 
 Run from the root of the repository. Script messages are in French. The order matters: the platform reads the outputs of the Azure foundation and needs a running cluster.
@@ -137,7 +191,7 @@ az account set --subscription <subscription-id>
 
 ./scripts/deploy-platform.ps1 -SubscriptionId <subscription-id> -WhatIf   # plan only
 ./scripts/deploy-platform.ps1 -SubscriptionId <subscription-id>           # cluster platform: plan, confirm, apply
-./scripts/Test-Platform.ps1 -SubscriptionId <subscription-id>             # checks the gateway
+./scripts/Test-Platform.ps1 -SubscriptionId <subscription-id>             # checks the gateway and the agents
 ```
 
 If `terraform/platform/backend.hcl` is missing, run `bootstrap-state.ps1` again: it is safe, and it writes the files of both roots.
@@ -148,7 +202,17 @@ Terraform registers no resource provider, so a plan changes nothing in the subsc
 
 ### First platform deployment
 
-**Deploy first without `public_exposure`.** Run `Test-Platform.ps1` and the checks below, then set `public_exposure` and run `deploy.ps1` and `deploy-platform.ps1` again.
+**Deploy in three stages**, so that a failure has few possible causes. Nothing here has run on a cluster yet.
+
+1. **The platform alone.** Leave `public_exposure` unset, and create `terraform/platform/terraform.tfvars` with this line:
+
+   ```hcl
+   kagent_enabled = false
+   ```
+
+   Run `deploy.ps1`, then `deploy-platform.ps1`. `Test-Platform.ps1` prints four lines. Go through the checks below, except those of kagent.
+2. **The agents.** Read [Follow the installation of kagent](#follow-the-installation-of-kagent). Remove the line, or set it to `true`, and run `deploy-platform.ps1` again. The plan must destroy nothing. `Test-Platform.ps1` now prints seven lines. Go through the checks of kagent.
+3. **Public exposure.** Set `public_exposure` in `terraform/terraform.tfvars`, then run `deploy.ps1` and `deploy-platform.ps1` again. This publishes LibreChat and the kagent UI. Go through the checks of `public_exposure`.
 
 `kubectl` needs the credentials of the cluster, which `start.ps1` also fetches:
 
@@ -162,9 +226,26 @@ Before the first `deploy-platform.ps1`, the Gateway API CRDs must not exist on t
 kubectl get crd gateways.gateway.networking.k8s.io
 ```
 
+For the same reason, do not install kagent on this cluster with its own CLI: Terraform creates the namespaces `kagent`, `ate-system` and `podcertificate-controller-system`, and the CRDs.
+
+### Follow the installation of kagent
+
+Two Jobs do what the kagent CLI does outside Helm. Terraform waits for them, up to ten minutes. **If one fails, Helm removes it with its logs**, so follow them from another terminal while `deploy-platform.ps1` applies:
+
+```powershell
+kubectl -n ate-system logs --follow job/substrate-pki-0.1.2
+kubectl -n kagent logs --follow job/db-prep-0.1.2 --all-containers
+```
+
+The number is the `version` of [charts/kagent-bootstrap/Chart.yaml](charts/kagent-bootstrap/Chart.yaml). The commands fail until the Job and its container exist: repeat them.
+
+LibreChat is installed or updated after the agents, so **a failure of kagent also blocks LibreChat**. To go back to the platform alone, set `kagent_enabled = false` and run `deploy-platform.ps1` with `-AllowDestroy`: this removes what was installed of kagent, snapshots included. Read [Install kagent again on the same cluster](#install-kagent-again-on-the-same-cluster) before turning it back on.
+
 ### Check after the deployment
 
 `Test-Platform.ps1` prints one `OUI` or `NON` line per check: 401 without a token, the model list, one call to `gpt-light` (billed per token), and 404 on an unknown model. If the first line reports 200, the gateway serves models without authentication: do not publish anything.
+
+With kagent, three more lines check its MCP endpoint, `/mcp`: 401 without a token, exactly the tools `list_agents` and `invoke_agent`, and a question to `platform-guide` (billed per token; the first agent by name if there is no `platform-guide`). If `/mcp` does not answer 401 without a token, do not publish anything either. The last check says nothing about the content of the answer: read one in LibreChat too.
 
 The call uses the first published model whose name starts with `gpt-light`. If there is none (deployment disabled, or `model_label_format` that starts with something else), that check reports `NON` and the others still run.
 
@@ -173,13 +254,24 @@ Check the rest by hand.
 | Check | Command | Expected |
 |---|---|---|
 | Models accepted | `kubectl get agentgatewaymodels -A -o custom-columns="NAME:.metadata.name,ACCEPTED:.status.parents[*].conditions[?(@.type=='Accepted')].status,REFS:.status.parents[*].conditions[?(@.type=='ResolvedRefs')].status"` | `True` in both columns. A plain `kubectl get` does not show the status |
-| Policies accepted | `kubectl get agentgatewaypolicies -A` | `ACCEPTED` and `ATTACHED` are `True` |
+| Policies accepted | `kubectl get agentgatewaypolicies -A` | `ACCEPTED` and `ATTACHED` are `True` for `models-jwt`, `models-rate-limit`, `gateway-metrics` and, with kagent, `kagent-mcp` |
 | Key Vault read | `kubectl get secretstores,externalsecrets -A` | `READY` is `True` everywhere |
 | Internal gateway not published | `kubectl -n agentgateway-system get service ai-gateway` | Type `ClusterIP`, no external IP |
 | Identity of the gateway | `kubectl -n agentgateway-system describe pod -l gateway.networking.k8s.io/gateway-name=ai-gateway` | The variables `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE` are set |
 | LibreChat | `kubectl -n librechat get pods,pvc` | Pods running, volumes bound |
 
-To see why a model or a policy is refused, add `-o yaml` to `kubectl get` and read the `message` of its conditions.
+With kagent, also check:
+
+| Check | Command | Expected |
+|---|---|---|
+| Jobs finished | `kubectl get jobs -A` | `1/1` completions for `db-prep-<version>` in `kagent`, `substrate-pki-<version>` and `rustfs-bucket-init` in `ate-system` |
+| Pods | `kubectl get pods -A` | Pods running in `podcertificate-controller-system`, `ate-system` (one `atelet` per node) and `kagent` |
+| Worker pool | `kubectl -n kagent get workerpools` | `READY` equals `DESIRED` for `kagent-default` |
+| Agents | `kubectl -n kagent get agents` | `READY` is `True`. **The apply does not wait for it** |
+| Tool server | `kubectl -n kagent get remotemcpservers` | `ACCEPTED` is `True` for `kagent-tool-server`. `kagent-api`, which nothing here uses, may stay refused, because kagent calls itself without a user token (confirm on the cluster) |
+| Gateway backends | `kubectl -n agentgateway-system get agentgatewaybackends` | `ACCEPTED` is `True` for `kagent-mcp` and `substrate-idp` |
+
+To see why a model, a policy or an agent is refused, add `-o yaml` to `kubectl get` and read the `message` of its conditions.
 
 Then, in this order:
 
@@ -191,14 +283,21 @@ Then, in this order:
 
 2. **Model list.** Sign in as each user, check that LibreChat shows the published models, and send a message. Ask for one long answer too, through the public address once it exists: it must not be cut off.
 3. **Limit per user.** Set `request_limit_per_user_per_minute = 2` in `terraform/platform/terraform.tfvars`, run `deploy-platform.ps1`, then `Test-Platform.ps1` twice within a minute. Some lines must report `réponse 429`, while another user can still send a message. Restore the value and deploy again.
-4. **User label on the metrics.** Run the command below, then look for `user="` in `http://127.0.0.1:15020/metrics`.
+4. **User label on the metrics.** Run the command below, then look for `user="` in `http://127.0.0.1:15020/metrics`. The calls of an agent carry `agent-<name>`.
 
    ```powershell
    kubectl -n agentgateway-system port-forward deployment/ai-gateway 15020
    ```
 
-5. **Stop and start.** After `stop.ps1` and `start.ps1`, `Test-Platform.ps1` still passes.
-6. **Destruction**, when you remove the platform. After `destroy-platform.ps1`, the command below prints nothing (`data.` lines do not count), and `destroy.ps1` no longer refuses to run.
+5. **Agents** (with kagent). In LibreChat, enable the MCP server `kagent`, ask for the list of agents, then a question to each. `cluster-observer` must name real resources.
+6. **Sleep and resume** (with kagent). Ask an agent a second question in the same conversation, a minute later. The `atelet` logs must show a checkpoint after the first answer, then a restore:
+
+   ```powershell
+   kubectl -n ate-system logs --selector app=atelet --container atelet --prefix --tail=-1 | Select-String 'Checkpoint timing breakdown', 'Restore timing breakdown'
+   ```
+
+7. **Stop and start.** After `stop.ps1` and `start.ps1`, `Test-Platform.ps1` still passes.
+8. **Destruction**, when you remove the platform. After `destroy-platform.ps1`, the command below prints nothing (`data.` lines do not count), and `destroy.ps1` no longer refuses to run.
 
    ```powershell
    terraform -chdir=terraform/platform state list
@@ -213,13 +312,13 @@ With `public_exposure`, also check:
    kubectl -n agentgateway-system get service public-gateway
    ```
 
-2. **Listeners.** In the status of the Gateway, the `http` listener must be `Programmed` even while `https-chat` waits for its certificate. Otherwise the challenge can never pass.
+2. **Listeners.** In the status of the Gateway, the `http` listener must be `Programmed` even while `https-chat` and, with kagent, `https-kagent` wait for their certificates. Otherwise the challenge can never pass.
 
    ```powershell
    kubectl -n agentgateway-system get gateway public-gateway -o yaml
    ```
 
-3. **Certificate.** It must become ready, and still be ready after `stop.ps1` and `start.ps1`. `challenges` shows what blocks it:
+3. **Certificates.** `public-chat-tls` and, with kagent, `public-kagent-tls` must become ready, and still be ready after `stop.ps1` and `start.ps1`. `challenges` shows what blocks it:
 
    ```powershell
    kubectl get certificate -n agentgateway-system
@@ -227,8 +326,9 @@ With `public_exposure`, also check:
    ```
 
 4. **Public address.** `http://<subdomain>.<zone>/` answers 404 rather than timing out, and `https://<subdomain>.<zone>` opens LibreChat with a Let's Encrypt certificate.
+5. **kagent UI** (with kagent). `kubectl -n portal get pods,externalsecrets` shows a running oauth2-proxy and `READY` at `True`. `https://kagent.<subdomain>.<zone>` asks for an Entra ID sign-in, then lists the agents. An account that is not assigned to the portal application must be refused. Send a message to an agent, and check after 55 minutes that the page signs in again.
 
-The issuer is Let's Encrypt **production**, which has rate limits: fix the cause of a failure before you try again. It also limits how many certificates the same set of host names may get per week: check the current figure on Let's Encrypt's rate-limit page before repeated redeployments. Each destruction of the cluster loses the certificate, so each redeployment with `public_exposure` requests a new one. `stop.ps1` and `start.ps1` keep it.
+The issuer is Let's Encrypt **production**, which has rate limits: fix the cause of a failure before you try again. It also limits how many certificates the same set of host names may get per week: check the current figure on Let's Encrypt's rate-limit page before repeated redeployments. Each destruction of the cluster loses the certificates, so each redeployment with `public_exposure` requests new ones. `stop.ps1` and `start.ps1` keep them.
 
 ## Operate
 
@@ -246,9 +346,23 @@ To remove everything, start the platform if it is stopped, then destroy in the r
 
 If the cluster went first, the platform state would describe resources that Terraform can no longer reach. `destroy.ps1` therefore refuses to run while that state is not empty or cannot be read.
 
-`destroy-platform.ps1` leaves some objects in the cluster: the namespaces, the certificate Secret `public-chat-tls`, the Let's Encrypt account key `letsencrypt-account-key` and the cert-manager CRDs. They are harmless and disappear with the cluster.
+`destroy-platform.ps1` leaves some objects in the cluster: the namespaces that Helm created (`agentgateway-system`, `cert-manager`, `external-secrets`, `librechat`), the certificate Secrets `public-chat-tls` and `public-kagent-tls`, the Let's Encrypt account key `letsencrypt-account-key`, the cert-manager CRDs and the ConfigMap `substrate-service-dns-ca`. They disappear with the cluster, and are harmless unless you deploy again on it (below).
 
-**If the cluster no longer exists** but the platform state is not empty, neither script can run. Only in that case, empty the platform state by hand, then run `destroy.ps1`. This procedure follows from how the scripts work; it has not been tried:
+The namespaces of kagent, Agent Substrate and the portal are destroyed with all they hold: the certificate authorities and the volume `rustfs-data`, with the snapshots of the agents. The PostgreSQL server stays, with the roles and the data of kagent and Substrate, until `destroy.ps1`.
+
+### Install kagent again on the same cluster
+
+After `destroy-platform.ps1`, or after `kagent_enabled = false`, a new installation creates new certificate authorities. The gateway would keep the copy of the old one and refuse every agent. **Delete that copy first**:
+
+```powershell
+kubectl -n agentgateway-system delete configmap substrate-service-dns-ca --ignore-not-found
+```
+
+The database still describes conversations whose snapshots are gone. How kagent and Substrate behave then is unknown: confirm on the cluster.
+
+### The cluster no longer exists
+
+If the cluster is gone but the platform state is not empty, neither script can run. Only in that case, empty the platform state by hand, then run `destroy.ps1`. This procedure follows from how the scripts work; it has not been tried:
 
 ```powershell
 terraform -chdir=terraform/platform init "-backend-config=backend.hcl"
@@ -261,10 +375,10 @@ This deletes nothing: Terraform only forgets the objects. If the cluster still e
 | Script | What it does | Parameters besides `-SubscriptionId` |
 |---|---|---|
 | `bootstrap-state.ps1` | Creates the state storage account in `rg-<prefix>-tfstate` and writes the git-ignored `backend.hcl` of both roots and `terraform/platform/state.auto.tfvars` | `-Prefix`, `-Location`, `-WhatIf` |
-| `preflight.ps1` | Checks tools, resource providers, Kubernetes version, vCPU and model quotas, Cloudflare token, and that this workstation reaches the chart and image registries; changes nothing | `-Prefix`, `-Location`, `-AiLocation` |
+| `preflight.ps1` | Checks tools, resource providers, Kubernetes version, vCPU and model quotas, Cloudflare token, and that this workstation reaches the chart and image registries and `github.com`; changes nothing | `-Prefix`, `-Location`, `-AiLocation` |
 | `deploy.ps1` | Plans and applies the Azure foundation; refuses to destroy or replace anything without `-AllowDestroy` | `-Prefix`, `-AllowDestroy`, `-WhatIf` |
 | `deploy-platform.ps1` | Plans and applies the cluster platform; same rule for `-AllowDestroy`, and refuses any change to an Azure resource | `-Prefix`, `-AllowDestroy`, `-WhatIf` |
-| `Test-Platform.ps1` | Checks the internal gateway through a port-forward; changes nothing | `-Prefix` |
+| `Test-Platform.ps1` | Checks the internal gateway, and the agents if there are any, through a port-forward; changes nothing | `-Prefix` |
 | `stop.ps1` | Stops the cluster and the PostgreSQL server | `-Prefix`, `-WhatIf` |
 | `start.ps1` | Starts PostgreSQL then the cluster, fetches the admin kubeconfig, waits for the nodes | `-Prefix`, `-WhatIf` |
 | `destroy-platform.ps1` | Shows the destroy plan and asks you to type the cluster name; keeps the Azure resources | `-Prefix`, `-WhatIf` |
@@ -272,7 +386,7 @@ This deletes nothing: Terraform only forgets the objects. If the cluster still e
 
 `-SubscriptionId` is mandatory and must match the current `az` subscription. `-Prefix` defaults to `agtevt`: pass it if you changed `name_prefix`. The three platform scripts read the target cluster from the Azure state, refuse a `-Prefix` that does not match it, and stop if the cluster is not running. `bootstrap-state.ps1` and `preflight.ps1` also take `-Location` (default `francecentral`), and `preflight.ps1` takes `-AiLocation` (default `swedencentral`): pass them if you changed `location` or `ai_location`, which `preflight.ps1` does not read from `terraform.tfvars`. `destroy.ps1` needs the cluster and the database to be running. Whether `deploy.ps1` plans cleanly while AKS or PostgreSQL is stopped is unverified: if the plan fails on refresh, run `scripts/start.ps1` first.
 
-The registry check of `preflight.ps1` only warns. It runs from the workstation, while the cluster pulls the images itself: it detects a registry that is down or blocked on your network, nothing more.
+The checks of the registries and of `github.com` in `preflight.ps1` only warn. They run from the workstation, while the cluster downloads the images and the binary itself: they detect a host that is down or blocked on your network, nothing more.
 
 ## Costs
 
@@ -280,10 +394,10 @@ No price is given here. Estimate with the [Azure pricing calculator](https://azu
 
 **While the platform is on**, you pay for:
 
-- the AKS nodes (3 `Standard_D4as_v5` by default, Free control plane tier), their disks, the LibreChat volumes and the load balancer;
+- the AKS nodes (3 `Standard_D4as_v5` by default, Free control plane tier), their disks, the LibreChat volumes, the 5 GiB volume of the agents' snapshots and the load balancer;
 - the PostgreSQL flexible server (`B_Standard_B1ms`), its storage and backups;
 - the public IP (with `public_exposure`), Key Vault, the container registry and Log Analytics;
-- Foundry, per token, and Scaleway if you publish its model, on your Scaleway account.
+- Foundry, per token, for users and agents alike, and Scaleway if you publish its model, on your Scaleway account.
 
 **While it is stopped** with `stop.ps1`, you still pay for the disks, PostgreSQL storage and backups, the public IP, Key Vault, the container registry and the retained logs. Foundry is billed per token: nothing without calls.
 
@@ -304,11 +418,14 @@ Alerts are e-mails at 50 % and 80 % of actual spend and 100 % of forecast. **It 
 ## Limits
 
 - **Token and request limits are approximate.** Each gateway replica counts in memory: N replicas allow up to N times the limit, and a restart resets the counters. The longest window is one hour, so there is no daily or monthly quota.
+- **The tokens of an agent count on the agent, not on the user who calls it**, and all its callers share its limit. The limit relies on a name written in the settings of the agent: an agent can use the quota of another one, see [SECURITY.md](SECURITY.md#agents). Agents have no request limit.
+- **About two agents can be awake at the same time**: there is one worker pod, limited to 2 vCPUs and 2 GiB, and each running agent takes up to 1 vCPU and 1 GiB. This is computed from the settings, not measured.
+- **The certificate authorities of Agent Substrate expire 365 days after the first deployment, and nothing renews them.** The agents stop working then. To replace them, see [charts/README.md](charts/README.md#replace-the-certificate-authorities).
 - **No custom message when a model has no backend.** Callers get HTTP 503 with the text `no backends available`.
 - **`model_prices` goes by the name the provider returns first**, then by the name sent to it, which is the Foundry deployment name. To override a model that the built-in catalog already prices, add the name Azure returns too.
 - **A change to a local chart needs a version bump**, both in its `Chart.yaml` and in the matching `helm_release` of `terraform/platform/`. Without it, Terraform sees nothing to change.
-- **A successful apply does not prove that the custom resources work.** Helm does not check them: a refused model, policy or SecretStore does not fail its release. Run the commands of [Check after the deployment](#check-after-the-deployment). If the LibreChat Secrets are missing, the `librechat` release fails after ten minutes, because its pods wait for them.
-- **Do not rotate the generated secrets without resetting the MongoDB volume.** Raising `secret_version` (see [SECURITY.md](SECURITY.md#regenerating-secrets)) also regenerates `librechat-mongodb-root-password`. MongoDB keeps the old password in its volume, so LibreChat can no longer connect. See [After a rotation](#after-a-rotation) if it is already done.
+- **A successful apply does not prove that the custom resources work.** Helm does not check them: a refused model, policy or SecretStore does not fail its release. Run the commands of [Check after the deployment](#check-after-the-deployment). An agent that never becomes ready does not fail it either. If the LibreChat Secrets are missing, the `librechat` release fails after ten minutes, because its pods wait for them. `oauth2-proxy-kagent` behaves the same way.
+- **Do not rotate the generated secrets without resetting the MongoDB volume.** Raising `secret_version` (see [SECURITY.md](SECURITY.md#regenerating-secrets)) also regenerates `librechat-mongodb-root-password`. MongoDB keeps the old password in its volume, so LibreChat can no longer connect. See [After a rotation](#after-a-rotation) if it is already done. kagent and Agent Substrate also lose their database access until [their passwords are applied](charts/README.md#change-the-postgresql-passwords).
 - **Plain HTTP is not redirected.** Port 80 of the public gateway answers 404, except for the Let's Encrypt challenge.
 
 ### After a rotation
@@ -327,7 +444,9 @@ To start again with an empty database instead, run `destroy-platform.ps1`, check
 
 ## Not verified on a real cluster
 
-Nothing of the cluster platform has run on a cluster. Check these points at the first deployment:
+Nothing of the cluster platform has run on a cluster. Check these points at the first deployment.
+
+### Gateway, models and LibreChat
 
 - Real calls to Foundry, and the Let's Encrypt HTTP-01 challenge, through agentgateway 1.8.1. Both have worked only in an earlier demo, with version 1.5.
 - The client URL ending in `/v1`, behind a route whose backend is all the models.
@@ -338,6 +457,35 @@ Nothing of the cluster platform has run on a cluster. Check these points at the 
 - The token `Test-Platform.ps1` requests with `az account get-access-token`. The Azure foundation pre-authorizes the Azure CLI on the gateway API application, but this has not been tried. If no token is issued, the checks that need one report `NON` and the script shows the `az` error. Likely causes: the signed-in account is not assigned to that application (see `authorized_principal_object_ids`), or `az` is signed in as a service principal or to another tenant.
 - The scripts on Windows. CI runs their tests on Linux, with simulated tools.
 
+### kagent and the agents
+
+Three parts were tried outside a cluster, and only these:
+
+- the rules of the gateway, on the agentgateway 1.8.1 program alone, with test tokens and fake servers: limit per agent, refusal of the tokens that are not those of an agent or that have several audiences, 401 on `/mcp`, the two tools, the user's token passed on;
+- the SQL Job, on a local PostgreSQL 16 whose administrator owned the database;
+- oauth2-proxy 7.15.6, run locally: its settings are accepted, and no unauthenticated request reaches the UI. No sign-in with Entra ID was tried.
+
+The rest was read in the sources, never run. In the order of the risk:
+
+| # | To confirm | How to see it |
+|---|---|---|
+| 1 | The SQL Job on Azure: its administrator is not a superuser, and may be refused the creation of the schemas. Its Entra ID token too | `kubectl -n kagent logs job/db-prep-0.1.2 --all-containers` contains `Base de données prête.` |
+| 2 | The certificate Job: download from GitHub, then the tool of Agent Substrate run in a pod | `kubectl -n ate-system logs job/substrate-pki-0.1.2` ends with `Autorités prêtes.` |
+| 3 | The charts of kagent and Agent Substrate: never downloaded, only read in their repositories. Each release must be ready within its timeout, ten minutes at most | `helm list -A` shows `deployed` everywhere |
+| 4 | The gateway reading the signing keys of the agents over TLS, and accepting a real agent token | An agent answers. Otherwise, look for 401 on `/v1/chat/completions` in `kubectl -n agentgateway-system logs deployment/ai-gateway` |
+| 5 | A real model answer through kagent. The spike never got one: its model key was a dummy | The last line of `Test-Platform.ps1` |
+| 6 | `/mcp` with a user token: the gateway passes it on, and kagent reads the user from it | The last two lines of `Test-Platform.ps1` |
+| 7 | The network policies of the namespace `kagent`: the list of flows comes from the code | `kubectl -n kube-system exec <cilium-pod> -- cilium-dbg monitor --type drop` while an agent uses its tools, once per node (`kubectl -n kube-system get pods --selector k8s-app=cilium`) |
+| 8 | The tools of `cluster-observer`: discovery, then a call | `kubectl -n kagent get remotemcpservers`, then a question to the agent |
+| 9 | The agents in LibreChat: only two tools offered, and an answer | Ask in LibreChat. Status 429 on `/mcp` in the gateway logs: raise `mcp_request_limit_per_user_per_minute`, because one connection spends several requests before the first call. Reconnections every five minutes when idle: the 300-second limit of the route cuts the open stream |
+| 10 | The two identities behind the one ServiceAccount of the portal: a managed identity to read Key Vault, the application to sign users in | `kubectl -n portal get externalsecrets`, then a sign-in. The pod must have the variable `AZURE_FEDERATED_TOKEN_FILE`: `kubectl -n portal describe pods` |
+| 11 | The kagent UI: sign-in with an assigned and an unassigned account, silent sign-in after 55 minutes | By hand. Error 400 about the size of the headers: the cookie is too large for the UI. Error 502 after 30 seconds on a first message: add `"upstream-timeout"` to `extraArgs` in `terraform/platform/portal.tf` |
+| 12 | The limit per minute of the users, now that agents have their own | [Limit per user](#check-after-the-deployment), above |
+| 13 | The host that serves gVisor, and its download by each node | `kubectl -n ate-system logs --selector app=atelet --container atelet --prefix --tail=-1` contains `gVisor release download complete` after a first agent has run |
+| 14 | The RustFS keys hidden in a plan | The output of `deploy-platform.ps1` shows `(sensitive value)` for them |
+
+The three lines of `Test-Platform.ps1` about agents have only run against simulated answers.
+
 ## Pinned versions
 
 | Component | Version |
@@ -347,6 +495,8 @@ Nothing of the cluster platform has run on a cluster. Check these points at the 
 | Gateway API CRDs / cert-manager / External Secrets Operator | 1.7.0 / v1.22.0 / 3.0.0 |
 | agentgateway | v1.8.1 |
 | LibreChat (Helm chart) | v0.8.9 (3.2.4) |
+| kagent / Agent Substrate | 1.1.1 / 1.1.0 |
+| oauth2-proxy (Helm chart) | 7.15.6 (10.7.4) |
 | Terraform | 1.11 or later (CI uses 1.14.3) |
 | `azurerm` / `azuread` providers | 5.16.0 / 3.10.0 |
 | `cloudflare` / `random` / `time` providers | 5.30.0 / 3.9.1 / 0.14.2 |
@@ -354,8 +504,8 @@ Nothing of the cluster platform has run on a cluster. Check these points at the 
 | `kubernetes` / `helm` providers (`terraform/platform/`) | 2.38.0 / 3.3.0 |
 | TFLint / Pester / PSScriptAnalyzer (CI) | 0.66.0 / 5.7.1 / 1.24.0 |
 | Helm / helm-unittest / kubeconform (CI) | 3.19.0 / 1.0.3 / 0.7.0 |
-| kagent / agentgateway / Gateway API (spike) | 1.1.1 / 1.8.1 / 1.7.0 |
-| Agent Substrate / agentregistry (planned) | 1.1.0 / 0.5.0 |
+| kagent / Agent Substrate / agentgateway / Gateway API (spike) | 1.1.1 / 1.1.0 / 1.8.1 / 1.7.0 |
+| agentregistry (planned) | 0.5.0 |
 
 Provider versions are locked in [terraform/.terraform.lock.hcl](terraform/.terraform.lock.hcl) and [terraform/platform/.terraform.lock.hcl](terraform/platform/.terraform.lock.hcl).
 
@@ -369,7 +519,7 @@ Provider versions are locked in [terraform/.terraform.lock.hcl](terraform/.terra
 | `terraform/modules/secrets` | Key Vault, generated secrets, per-secret access |
 | `terraform/modules/ai` | Foundry account, project and model deployments |
 | `terraform/modules/identity` | Managed identities, federated credentials, Entra ID applications |
-| `terraform/platform/` | Cluster root module, with its own state: Helm releases of the gateway, the models and LibreChat |
+| `terraform/platform/` | Cluster root module, with its own state: Helm releases of the gateway, the models, kagent and its agents, the portal and LibreChat |
 | `charts/` | Local Helm charts that `terraform/platform/` installs, see [charts/README.md](charts/README.md) |
 | `scripts/` | Operating scripts, shared module `Common.psm1`, Pester tests |
 | `spike/` | Throwaway Substrate trial, removed once its results are used |

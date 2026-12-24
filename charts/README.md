@@ -18,7 +18,9 @@ Bump `version` in its `Chart.yaml` and in the matching `helm_release` of `terraf
 
 ### `kagent-bootstrap`
 
-The new version also runs both Jobs again. The certificate Job creates only what is missing: it never replaces an authority, and nothing renews the authorities, which expire after 365 days. The SQL Job sets the passwords again from Key Vault.
+The new version also runs both Jobs again, because their names carry it (`substrate-pki-<version>` in `ate-system`, `db-prep-<version>` in `kagent`). The certificate Job creates only what is missing: it never replaces an authority. The SQL Job sets the passwords again from the Secret `db-prep-passwords`.
+
+**The images, `kubectlAte`, `postgres.host` and `postgres.adminUser` are part of the Jobs, which Kubernetes does not let change.** Changing one of them without a new version makes the Helm upgrade fail. If a Job fails, Helm removes it with its logs: follow them [during the apply](../README.md#follow-the-installation-of-kagent).
 
 The two SQL files are unmodified copies: do not edit them.
 
@@ -28,6 +30,48 @@ The two SQL files are unmodified copies: do not edit them.
 | `files/substrate-setup.sql` | [Agent Substrate v1.1.0](https://github.com/kagent-dev/substrate/blob/v1.1.0/pkg/postgressetup/setup.sql), `pkg/postgressetup/setup.sql` | `609aa9900dcee152a9e8cc75b9fd6ec57f37e70ed9dfd73c820cf2e2bf310a09` |
 
 For a new Substrate version, change `kubectlAte` in `values.yaml` too: the checksum is in `kubectl-ate-linux-amd64.sha256`, next to the binary in the release.
+
+#### Replace the certificate authorities
+
+They expire 365 days after they were created, and nothing renews them. This follows the procedure of kagent (`helm/README.md`), plus the ConfigMap that this repository adds: the Job keeps an existing copy, and with the old one the gateway would refuse every agent. It has not been tried. The agents are unavailable in the meantime.
+
+1. Delete the authorities and their copies:
+
+   ```powershell
+   kubectl -n ate-system delete secret actor-id-ca-pool actor-id-ca-certs egress-mitm-ca-pool
+   kubectl -n podcertificate-controller-system delete secret service-dns-ca-pool pod-identity-ca-pool postgres-ca-pool
+   kubectl -n agentgateway-system delete configmap substrate-service-dns-ca
+   ```
+
+2. Bump the version of `kagent-bootstrap`, then run `deploy-platform.ps1`: the certificate Job creates them again.
+3. Restart Agent Substrate, then kagent:
+
+   ```powershell
+   kubectl -n podcertificate-controller-system rollout restart deployment
+   kubectl -n ate-system rollout restart deployment
+   kubectl -n ate-system rollout restart daemonset
+   kubectl -n kagent rollout restart deployment
+   ```
+
+#### Change the PostgreSQL passwords
+
+After new values in Key Vault, for example with a new `secret_version` (see [SECURITY.md](../SECURITY.md#regenerating-secrets)), the order matters: External Secrets reads the vault every hour, and the SQL Job would apply the old passwords. This has not been tried.
+
+1. Make External Secrets read the vault now, and check that `LAST SYNC` is recent:
+
+   ```powershell
+   kubectl -n kagent annotate externalsecret --all "force-sync=$(Get-Date -UFormat %s)" --overwrite
+   kubectl -n ate-system annotate externalsecret --all "force-sync=$(Get-Date -UFormat %s)" --overwrite
+   kubectl get externalsecret -A
+   ```
+
+2. Bump the version of `kagent-bootstrap`, then run `deploy-platform.ps1`: the SQL Job sets the new passwords.
+3. Restart the two programs that read them when they start:
+
+   ```powershell
+   kubectl -n ate-system rollout restart deployment/ate-api-server
+   kubectl -n kagent rollout restart deployment/kagent-controller
+   ```
 
 ## Tests
 
