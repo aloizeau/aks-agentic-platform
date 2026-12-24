@@ -241,13 +241,13 @@ kubectl -n kagent logs --follow job/db-prep-0.1.3 --all-containers
 
 The number is the `version` of [charts/kagent-bootstrap/Chart.yaml](charts/kagent-bootstrap/Chart.yaml). The commands fail until the Job and its container exist: repeat them.
 
-LibreChat is installed or updated after the agents, so **a failure of kagent also blocks LibreChat**. To go back to the platform alone, set `kagent_enabled = false` and run `deploy-platform.ps1` with `-AllowDestroy`: this removes what was installed of kagent, snapshots included. Read [Install kagent again on the same cluster](#install-kagent-again-on-the-same-cluster) before turning it back on.
+**A failure here also blocks the rest of the platform.** The gateway, then the models, are installed or updated after Agent Substrate, and LibreChat after the agents. If one of the two Jobs or Agent Substrate fails, none of the three is installed or updated: on a first deployment there is no gateway at all. If kagent or the agents fail, LibreChat is blocked. To go back to the platform alone, set `kagent_enabled = false` and run `deploy-platform.ps1` with `-AllowDestroy`: this removes what was installed of kagent, snapshots included. Read [Install kagent again on the same cluster](#install-kagent-again-on-the-same-cluster) before turning it back on.
 
 ### Check after the deployment
 
 `Test-Platform.ps1` prints one `OUI` or `NON` line per check: 401 without a token, the model list, one call to `gpt-light` (billed per token), and 404 on an unknown model. If the first line reports 200, the gateway serves models without authentication: do not publish anything.
 
-With kagent, three more lines check its MCP endpoint, `/mcp`: 401 without a token, exactly the tools `list_agents` and `invoke_agent`, and a question to `platform-guide` (billed per token; the first agent by name if there is no `platform-guide`). If `/mcp` does not answer 401 without a token, do not publish anything either. The last check says nothing about the content of the answer: read one in LibreChat too.
+With kagent, three more lines check its MCP endpoint, `/mcp`: 401 without a token, exactly the tools `list_agents` and `invoke_agent`, and a question to `platform-guide` (billed per token; the first agent by name if there is no `platform-guide`). If `/mcp` does not answer 401 without a token, do not publish anything either. The last check says nothing about the content of the answer: read one in LibreChat too. It waits 120 seconds, less than the 300 seconds of the gateway: the first call of an agent, which has to fetch its image and prepare a snapshot, may take longer and report `NON` once. Run the script again before you look for a fault.
 
 The call uses the first published model whose name starts with `gpt-light`. If there is none (deployment disabled, or `model_label_format` that starts with something else), that check reports `NON` and the others still run.
 
@@ -256,7 +256,7 @@ Check the rest by hand.
 | Check | Command | Expected |
 |---|---|---|
 | Models accepted | `kubectl get agentgatewaymodels -A -o custom-columns="NAME:.metadata.name,ACCEPTED:.status.parents[*].conditions[?(@.type=='Accepted')].status,REFS:.status.parents[*].conditions[?(@.type=='ResolvedRefs')].status"` | `True` in both columns. A plain `kubectl get` does not show the status |
-| Policies accepted | `kubectl get agentgatewaypolicies -A` | `ACCEPTED` and `ATTACHED` are `True` for `models-jwt`, `models-rate-limit`, `gateway-metrics` and, with kagent, `kagent-mcp` |
+| Policies accepted | `kubectl get agentgatewaypolicies -A` | `ACCEPTED` and `ATTACHED` are `True` for `models-jwt`, `models-rate-limit`, `gateway-metrics` (only with `metrics_user_label`) and, with kagent, `kagent-mcp` |
 | Key Vault read | `kubectl get secretstores,externalsecrets -A` | `READY` is `True` everywhere |
 | Internal gateway not published | `kubectl -n agentgateway-system get service ai-gateway` | Type `ClusterIP`, no external IP |
 | Identity of the gateway | `kubectl -n agentgateway-system describe pod -l gateway.networking.k8s.io/gateway-name=ai-gateway` | The variables `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE` are set |
@@ -270,7 +270,7 @@ With kagent, also check:
 | Pods | `kubectl get pods -A` | Pods running in `podcertificate-controller-system`, `ate-system` (one `atelet` per node) and `kagent` |
 | Worker pool | `kubectl -n kagent get workerpools` | `READY` equals `DESIRED` for `kagent-default` |
 | Agents | `kubectl -n kagent get agents` | `READY` is `True`. **The apply does not wait for it** |
-| Tool server | `kubectl -n kagent get remotemcpservers` | `ACCEPTED` is `True` for `kagent-tool-server`. `kagent-api`, which nothing here uses, may stay refused, because kagent calls itself without a user token (confirm on the cluster) |
+| Tool server | `kubectl -n kagent get remotemcpservers` | `ACCEPTED` is `True` for `kagent-tool-server`. Expect `kagent-api` to stay refused (`DiscoveryFailed`): the chart always creates it, nothing here uses it, and kagent cannot list its own tools, because the network policy does not admit it and it sends no user token. This is not a fault, but it was only read in the sources |
 | Gateway backends | `kubectl -n agentgateway-system get agentgatewaybackends` | `ACCEPTED` is `True` for `kagent-mcp` and `substrate-idp` |
 
 To see why a model, a policy or an agent is refused, add `-o yaml` to `kubectl get` and read the `message` of its conditions.
@@ -339,7 +339,15 @@ The issuer is Let's Encrypt **production**, which has rate limits: fix the cause
 ./scripts/start.ps1 -SubscriptionId <subscription-id>     # start them again
 ```
 
-To remove everything, start the platform if it is stopped, then destroy in the reverse order of the deployment:
+To remove everything, start the platform if it is stopped. If someone has created a sandbox template (`SandboxTemplate`) with the kagent UI or its tools, delete it while kagent still runs, and do the same before you set `kagent_enabled = false`:
+
+```powershell
+kubectl delete sandboxtemplates.api.kagent.dev --all --all-namespaces
+```
+
+Only the kagent controller can finish that deletion. Once it is gone, a remaining template should block the removal of the CRDs and of the namespace `kagent`. This is deduced from the code, not observed.
+
+Then destroy in the reverse order of the deployment:
 
 ```powershell
 ./scripts/destroy-platform.ps1 -SubscriptionId <subscription-id>   # what runs in the cluster
@@ -348,7 +356,7 @@ To remove everything, start the platform if it is stopped, then destroy in the r
 
 If the cluster went first, the platform state would describe resources that Terraform can no longer reach. `destroy.ps1` therefore refuses to run while that state is not empty or cannot be read.
 
-`destroy-platform.ps1` leaves some objects in the cluster: the namespaces that Helm created (`agentgateway-system`, `cert-manager`, `external-secrets`, `librechat`), the certificate Secrets `public-chat-tls` and `public-kagent-tls`, the Let's Encrypt account key `letsencrypt-account-key`, the cert-manager CRDs and the ConfigMap `substrate-service-dns-ca`. They disappear with the cluster, and are harmless. Before you deploy again on it, read the next section.
+`destroy-platform.ps1` leaves some objects in the cluster: the namespaces that Helm created (`agentgateway-system`, `cert-manager`, `external-secrets`, `librechat`), the certificate Secrets `public-chat-tls` and `public-kagent-tls`, the Let's Encrypt account key `letsencrypt-account-key`, the cert-manager CRDs and the ConfigMap `substrate-service-dns-ca`. They disappear with the cluster, and are harmless. Before you deploy again on it, read [Install kagent again on the same cluster](#install-kagent-again-on-the-same-cluster).
 
 The namespaces of kagent, Agent Substrate and the portal are destroyed with all they hold: the certificate authorities and the volume `rustfs-data`, with the snapshots of the agents. The PostgreSQL server stays, with the roles and the data of kagent and Substrate, until `destroy.ps1`.
 
@@ -457,10 +465,11 @@ Nothing of the cluster platform has run on a cluster. Check these points at the 
 
 ### kagent and the agents
 
-Three parts were tried outside a cluster, and only these:
+Four parts were tried outside a cluster, and only these:
 
 - the rules of the gateway, on the agentgateway 1.8.1 program alone, with test tokens and fake servers: limit per agent, refusal of the tokens that are not those of an agent or that have several audiences, 401 on `/mcp`, the two tools, the user's token passed on;
 - the SQL Job, on a local PostgreSQL 16 whose administrator owned the database;
+- the released `kubectl-ate` program, against a fake HTTPS API, with the settings a pod gets: it finds the API and sends the token of the pod. The certificate Job itself ran only with fake commands;
 - oauth2-proxy 7.15.6, run locally: its settings are accepted, and no unauthenticated request reaches the UI. No sign-in with Entra ID was tried.
 
 The rest was read in the sources, never run. In the order of the risk:
@@ -470,17 +479,20 @@ The rest was read in the sources, never run. In the order of the risk:
 | 1 | The SQL Job on Azure: its administrator is not a superuser, and may be refused the creation of the schemas. Its Entra ID token too | `kubectl -n kagent logs job/db-prep-0.1.3 --all-containers` contains `Base de données prête.` |
 | 2 | The certificate Job: download from GitHub, then the tool of Agent Substrate run in a pod | `kubectl -n ate-system logs job/substrate-pki-0.1.3` ends with `Autorités prêtes.` |
 | 3 | The charts of kagent and Agent Substrate: never downloaded, only read in their repositories. Each release must be ready within its timeout, ten minutes at most | `helm list -A` shows `deployed` everywhere |
-| 4 | The gateway reading the signing keys of the agents over TLS, and accepting a real agent token | An agent answers. Otherwise, look for 401 on `/v1/chat/completions` in `kubectl -n agentgateway-system logs deployment/ai-gateway` |
-| 5 | A real model answer through kagent. The spike never got one: its model key was a dummy | The last line of `Test-Platform.ps1` |
-| 6 | `/mcp` with a user token: the gateway passes it on, and kagent reads the user from it | The last two lines of `Test-Platform.ps1` |
-| 7 | The network policies of the namespace `kagent`: the list of flows comes from the code | `kubectl -n kube-system exec <cilium-pod> -- cilium-dbg monitor --type drop` while an agent uses its tools, once per node (`kubectl -n kube-system get pods --selector k8s-app=cilium`) |
-| 8 | The tools of `cluster-observer`: discovery, then a call | `kubectl -n kagent get remotemcpservers`, then a question to the agent |
-| 9 | The agents in LibreChat: only two tools offered, and an answer | Ask in LibreChat. Status 429 on `/mcp` in the gateway logs: raise `mcp_request_limit_per_user_per_minute`, because one connection spends several requests before the first call. Reconnections every five minutes when idle: the 300-second limit of the route cuts the open stream |
-| 10 | The two identities behind the one ServiceAccount of the portal: a managed identity to read Key Vault, the application to sign users in | `kubectl -n portal get externalsecrets`, then a sign-in. The pod must have the variable `AZURE_FEDERATED_TOKEN_FILE`: `kubectl -n portal describe pods` |
-| 11 | The kagent UI: sign-in with an assigned and an unassigned account, silent sign-in after 55 minutes | By hand. Error 400 about the size of the headers: the cookie is too large for the UI. Error 502 after 30 seconds on a first message: add `"upstream-timeout"` to `extraArgs` in `terraform/platform/portal.tf` |
-| 12 | The limit per minute of the users, now that agents have their own | [Limit per user](#check-after-the-deployment), above |
-| 13 | The host that serves gVisor, and its download by each node | `kubectl -n ate-system logs --selector app=atelet --container atelet --prefix --tail=-1` contains `gVisor release download complete` after a first agent has run |
-| 14 | The RustFS keys hidden in a plan | The output of `deploy-platform.ps1` shows `(sensitive value)` for them |
+| 4 | The published chart of kagent contains the image of the agents, in `files/builtin-harness-images.json`: the project adds this file at release time, and it is not in the repository | `kubectl -n kagent get configmap kagent-controller -o yaml` shows an image in `harnessImages.kagent`. Without it, `kubectl -n kagent get agents -o yaml` reports `no default image configured` |
+| 5 | The identities that Agent Substrate accepts, `bootstrapOwners` and `ingressAllowedSPIFFEIDs` of the release `substrate` in `terraform/platform/kagent.tf`: a wrong value prevents kagent from creating the agents, or from calling them | `kubectl -n kagent get agents` shows `READY` at `True`, then the last line of `Test-Platform.ps1` is `OUI`. Otherwise, look for a refused permission in `kubectl -n kagent logs deployment/kagent-controller` (creation) and for refused connections in `kubectl -n ate-system logs deployment/atenet-router` (call) |
+| 6 | The gateway reading the signing keys of the agents over TLS, and accepting a real agent token | An agent answers. Otherwise, look for 401 on `/v1/chat/completions` in `kubectl -n agentgateway-system logs deployment/ai-gateway` |
+| 7 | A real model answer through kagent. The spike never got one: its model key was a dummy | The last line of `Test-Platform.ps1` |
+| 8 | `/mcp` with a user token: the gateway passes it on, and kagent reads the user from it | The last two lines of `Test-Platform.ps1` |
+| 9 | The network policies of the namespace `kagent`: the list of flows comes from the code | `kubectl -n kube-system exec <cilium-pod> -- cilium-dbg monitor --type drop` while an agent uses its tools, once per node (`kubectl -n kube-system get pods --selector k8s-app=cilium`) |
+| 10 | The tools of `cluster-observer`: discovery, then a call | `kubectl -n kagent get remotemcpservers`, then a question to the agent |
+| 11 | The agents in LibreChat: only two tools offered, and an answer | Ask in LibreChat. Status 429 on `/mcp` in the gateway logs: raise `mcp_request_limit_per_user_per_minute`, because one connection spends several requests before the first call. Status 405 on a `GET` of `/mcp` is normal: the gateway keeps no session, and LibreChat does without a stream. The 300-second limit therefore only bounds an answer of `invoke_agent` |
+| 12 | The two identities behind the one ServiceAccount of the portal: a managed identity to read Key Vault, the application to sign users in | `kubectl -n portal get externalsecrets`, then a sign-in. The pod must have the variable `AZURE_FEDERATED_TOKEN_FILE`: `kubectl -n portal describe pods` |
+| 13 | The kagent UI: sign-in with an assigned and an unassigned account, silent sign-in after 55 minutes | By hand. Error 400 about the size of the headers: the cookie is too large for the UI. Error 502 after 30 seconds on a first message: add `"upstream-timeout"` to `extraArgs` in `terraform/platform/portal.tf`, and to the list of the test `oauth2_proxy_flags_are_the_expected_ones` |
+| 14 | The claim that oauth2-proxy takes as the e-mail, `preferred_username` (`oidc-email-claim` in `terraform/platform/portal.tf`): it must be in the ID token of every account | A sign-in that fails with `neither the id_token nor the profileURL set an email` in `kubectl -n portal logs deployment/oauth2-proxy-kagent` points to it |
+| 15 | The limit per minute of the users, now that agents have their own | [Limit per user](#check-after-the-deployment), above |
+| 16 | The host that serves gVisor, and its download by each node | `kubectl -n ate-system logs --selector app=atelet --container atelet --prefix --tail=-1` contains `gVisor release download complete` after a first agent has run |
+| 17 | The RustFS keys hidden in a plan | The output of `deploy-platform.ps1` shows `(sensitive value)` for them |
 
 The three lines of `Test-Platform.ps1` about agents have only run against simulated answers.
 

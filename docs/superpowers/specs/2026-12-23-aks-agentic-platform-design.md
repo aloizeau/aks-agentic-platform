@@ -48,7 +48,7 @@ Il remplace le dépôt de Genève (`agentic-ai-azure-and-beyond-geneve-2026`) po
 | agentregistry | 0.5.0 | `oci://ghcr.io/agentregistry-dev/agentregistry/charts/agentregistry` |
 
 - **kagent 1.x n'expose les agents qu'en A2A et par un point `/mcp`** (contrôleur, port 8083). Pas d'API compatible OpenAI.
-- **Substrate** : les pods workers exigent le niveau Pod Security `privileged` dans le namespace `kagent` (capacités SYS_ADMIN, NET_ADMIN, seccomp non confiné, hostPath). Chaque nœud télécharge gVisor depuis Google Cloud Storage : il faut cette sortie réseau. Les snapshots mémoire dépendent du CPU : tous les nœuds qui portent des agents ont la même taille de VM. Jamais testé avec Cilium ni Azure Linux.
+- **Substrate** : les pods workers exigent le niveau Pod Security `privileged` dans le namespace `kagent` (capacités SYS_ADMIN, NET_ADMIN, seccomp non confiné, hostPath). Chaque nœud télécharge gVisor depuis Google Cloud Storage : il faut cette sortie réseau. Les snapshots mémoire dépendent du CPU : tous les nœuds qui portent des agents ont la même taille de VM. Essayé le 24 décembre 2026 avec Cilium et Azure Linux 3 : `atelet` démarre et Cilium ne refuse aucun paquet de Substrate (`spike/RESULTATS.md`).
 - **Installation kagent hors Helm** : cinq pools d'autorités de certification et un pool JWT (Secrets Kubernetes), une copie du certificat d'une autorité (`actor-id-ca-certs`), une ConfigMap d'authentification de l'API Substrate (émetteur OIDC du cluster), et deux scripts SQL `psql` (rôles, utilisateurs, schémas). Les autorités expirent après 365 jours et rien ne les renouvelle. Aucune image publiée ne contient l'outil qui les crée (`kubectl-ate`), distribué seulement en binaire sur GitHub.
 - **PostgreSQL** : une base, deux schémas (`kagent`, `substrate`), quatre utilisateurs à mot de passe. Pas d'authentification Entra côté kagent ni Substrate.
 - **Snapshots** : stockage S3 uniquement, pas Azure Blob. RustFS embarqué sur disque Azure ; le chart `substrate` n'accepte ses deux clés qu'en valeurs claires.
@@ -172,7 +172,7 @@ Les releases `gateway` et `models` passent en fait après `substrate`, qui publi
 - Les agents kagent appellent la gateway avec un jeton signé par Substrate (`ModelConfig.spec.actorJwt`, émetteur `https://idp.ate-system.svc`), sans secret. Une audience par agent (`agent-<nom>`) ; limite indexée sur cette audience. La gateway refuse un jeton qui n'est pas celui d'un acteur ou qui porte plusieurs audiences. L'audience est une étiquette de quota choisie par qui écrit le `ModelConfig`, pas une preuve d'identité.
 - LibreChat appelle `/mcp` avec le jeton de l'utilisateur : même contrôle, limite de requêtes par utilisateur, puis transmission du jeton à kagent. La gateway ne laisse passer que `list_agents` et `invoke_agent`.
 - Dans kagent, l'utilisateur est identifié par la revendication `oid`, identique depuis LibreChat et depuis l'interface.
-- Métriques : attribut `user` ajouté (e-mail du jeton), option désactivable pour la cardinalité.
+- Métriques : attribut `user` ajouté : pour un utilisateur, la revendication `preferred_username` (à défaut `oid`) ; pour un agent, son audience ; option désactivable pour la cardinalité.
 
 ### Exposition
 
