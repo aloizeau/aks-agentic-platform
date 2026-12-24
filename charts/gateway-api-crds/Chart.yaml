@@ -1,0 +1,7 @@
+apiVersion: v2
+name: gateway-api-crds
+description: Gateway API CRDs, standard channel, as released upstream.
+type: application
+# The Gateway API release of templates/standard-install.yaml; base.tf pins the same.
+version: 1.7.0
+appVersion: "1.7.0"

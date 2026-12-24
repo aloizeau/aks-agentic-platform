@@ -152,3 +152,83 @@ run "extra_models_must_be_complete" {
 
   expect_failures = [var.local_model, var.scaleway_model]
 }
+
+run "base_releases" {
+  command = plan
+
+  # The local chart: no repository, its version is the Gateway API one.
+  assert {
+    condition = (
+      helm_release.gateway_api_crds.name == "gateway-api-crds" &&
+      helm_release.gateway_api_crds.namespace == "kube-system" &&
+      helm_release.gateway_api_crds.repository == null &&
+      endswith(helm_release.gateway_api_crds.chart, "/charts/gateway-api-crds") &&
+      helm_release.gateway_api_crds.version == "1.7.0" &&
+      yamldecode(file("${helm_release.gateway_api_crds.chart}/Chart.yaml")).version == "1.7.0"
+    )
+    error_message = "gateway-api-crds must install the local Gateway API 1.7.0 chart in kube-system."
+  }
+  assert {
+    condition = (
+      helm_release.cert_manager.name == "cert-manager" &&
+      helm_release.cert_manager.namespace == "cert-manager" &&
+      helm_release.cert_manager.repository == "oci://quay.io/jetstack/charts" &&
+      helm_release.cert_manager.chart == "cert-manager" &&
+      helm_release.cert_manager.version == "v1.22.0"
+    )
+    error_message = "cert-manager must be v1.22.0 from quay.io/jetstack, in its own namespace."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.cert_manager.values[0]).crds.enabled == true &&
+      yamldecode(helm_release.cert_manager.values[0]).config.gatewayAPI.enabled == true
+    )
+    error_message = "cert-manager must install its CRDs and watch the Gateway API."
+  }
+  assert {
+    condition = (
+      helm_release.external_secrets.name == "external-secrets" &&
+      helm_release.external_secrets.namespace == "external-secrets" &&
+      helm_release.external_secrets.repository == "oci://ghcr.io/external-secrets/charts" &&
+      helm_release.external_secrets.chart == "external-secrets" &&
+      helm_release.external_secrets.version == "3.0.0"
+    )
+    error_message = "External Secrets Operator must be 3.0.0 from ghcr.io, in its own namespace."
+  }
+  assert {
+    condition = (
+      helm_release.agentgateway_crds.name == "agentgateway-crds" &&
+      helm_release.agentgateway_crds.namespace == "agentgateway-system" &&
+      helm_release.agentgateway_crds.repository == "oci://ghcr.io/agentgateway/charts" &&
+      helm_release.agentgateway_crds.chart == "agentgateway-crds" &&
+      helm_release.agentgateway_crds.version == "v1.8.1"
+    )
+    error_message = "The agentgateway CRDs must be v1.8.1, in agentgateway-system."
+  }
+  assert {
+    condition = (
+      helm_release.agentgateway.name == "agentgateway" &&
+      helm_release.agentgateway.namespace == "agentgateway-system" &&
+      helm_release.agentgateway.repository == "oci://ghcr.io/agentgateway/charts" &&
+      helm_release.agentgateway.chart == "agentgateway" &&
+      helm_release.agentgateway.version == "v1.8.1"
+    )
+    error_message = "The agentgateway controller must be v1.8.1, in agentgateway-system."
+  }
+  assert {
+    condition     = yamldecode(helm_release.agentgateway.values[0]).monitoring.enabled == false
+    error_message = "Monitoring needs the Prometheus Operator CRDs, which are not installed yet."
+  }
+  assert {
+    condition = alltrue([
+      for r in [
+        helm_release.gateway_api_crds,
+        helm_release.cert_manager,
+        helm_release.external_secrets,
+        helm_release.agentgateway_crds,
+        helm_release.agentgateway,
+      ] : try(length(r.version) > 0, false) && r.wait == true && r.atomic == true && r.create_namespace == true
+    ])
+    error_message = "Every release pins its version, waits, rolls back on failure and creates its namespace."
+  }
+}
