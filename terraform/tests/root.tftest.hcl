@@ -222,11 +222,10 @@ run "roles_and_secret_readers" {
 
   assert {
     condition = { for k, r in azurerm_role_assignment.workload : k => "${r.principal_id} ${basename(r.role_definition_id)} ${basename(r.scope)}" } == {
-      gateway-foundry        = "10000000-0000-0000-0000-000000000001 a97b65f3-24c7-4388-baec-2e87135dc908 fdy-agtevt"
-      gateway-public-foundry = "10000000-0000-0000-0000-000000000002 a97b65f3-24c7-4388-baec-2e87135dc908 fdy-agtevt"
-      grafana-logs           = "10000000-0000-0000-0000-000000000009 73c42c96-874c-492b-b04d-ab87d138a893 log-agtevt"
+      gateway-foundry = "10000000-0000-0000-0000-000000000001 a97b65f3-24c7-4388-baec-2e87135dc908 fdy-agtevt"
+      grafana-logs    = "10000000-0000-0000-0000-000000000009 73c42c96-874c-492b-b04d-ab87d138a893 log-agtevt"
     }
-    error_message = "Both gateways call Foundry, Grafana reads the logs, and nobody else gets a role here."
+    error_message = "The internal gateway calls Foundry, Grafana reads the logs, and nobody else gets a role here: the public gateway serves no model."
   }
   assert {
     condition = (

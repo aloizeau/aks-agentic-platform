@@ -89,13 +89,9 @@ module "secrets" {
 # -----------------------------------------------------------------------------
 resource "azurerm_role_assignment" "workload" {
   for_each = {
+    # The internal gateway only: the public one serves no model.
     gateway-foundry = {
       workload = "gateway"
-      scope    = module.ai.foundry_account_id
-      role_id  = local.role_ids.cognitive_services_user
-    }
-    gateway-public-foundry = {
-      workload = "gateway-public"
       scope    = module.ai.foundry_account_id
       role_id  = local.role_ids.cognitive_services_user
     }
