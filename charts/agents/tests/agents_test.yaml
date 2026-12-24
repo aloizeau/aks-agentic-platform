@@ -1,0 +1,156 @@
+suite: Agents
+release:
+  name: agents
+  namespace: kagent
+set:
+  gatewayBaseUrl: http://gateway.test.svc.cluster.local/v1
+  agents: &agents
+    - name: guide
+      description: "Explique la plateforme: en français."
+      systemPrompt: "Première ligne.\nSeconde ligne, avec \"guillemets\".\n"
+      model: gpt-medium-foundry
+      audience: agent-guide
+      tools: []
+    - name: observer
+      description: Observe.
+      systemPrompt: Observe.
+      model: Qwen3.5-local-gpu
+      audience: agent-observer
+      tools: [k8s_get_resources, k8s_get_events]
+tests:
+  - it: one_modelconfig_and_one_agent_per_entry (ModelConfig)
+    template: modelconfig.yaml
+    documentIndex: 0
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: ModelConfig
+      - isAPIVersion:
+          of: api.kagent.dev/v1alpha3
+      - equal:
+          path: metadata
+          value:
+            name: guide
+            namespace: kagent
+      - equal:
+          path: spec
+          value:
+            provider: OpenAI
+            model: gpt-medium-foundry
+            openAI:
+              baseUrl: http://gateway.test.svc.cluster.local/v1
+              apiFormat: chatCompletions
+            actorJwt:
+              audiences: [agent-guide]
+              expirationSeconds: 900
+
+  - it: one_modelconfig_and_one_agent_per_entry (Agent)
+    template: agent.yaml
+    documentIndex: 1
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: Agent
+      - isAPIVersion:
+          of: api.kagent.dev/v1alpha3
+      - equal:
+          path: metadata
+          value:
+            name: observer
+            namespace: kagent
+      - equal:
+          path: spec
+          value:
+            harnessRef:
+              name: kagent-default
+            template:
+              inline:
+                description: Observe.
+                systemPrompt: Observe.
+                modelConfig:
+                  name: observer
+                tools:
+                  - mcp:
+                      server:
+                        kind: RemoteMCPServer
+                        name: kagent-tool-server
+                      tools: [k8s_get_resources, k8s_get_events]
+
+  - it: each_agent_has_its_own_audience
+    template: modelconfig.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: observer
+      - equal:
+          path: spec.model
+          value: Qwen3.5-local-gpu
+      - equal:
+          path: spec.actorJwt.audiences
+          value: [agent-observer]
+
+  # The text goes through unchanged, and a list of tools that is missing would
+  # give the agent every tool of the server: the whole block must be absent.
+  - it: agent_without_tools_has_no_tools_block
+    template: agent.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec
+          value:
+            harnessRef:
+              name: kagent-default
+            template:
+              inline:
+                description: "Explique la plateforme: en français."
+                systemPrompt: "Première ligne.\nSeconde ligne, avec \"guillemets\".\n"
+                modelConfig:
+                  name: guide
+
+  - it: harness_points_at_the_default_worker_pool
+    template: harness.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Harness
+      - isAPIVersion:
+          of: api.kagent.dev/v1alpha3
+      - equal:
+          path: metadata
+          value:
+            name: kagent-default
+            namespace: kagent
+      - equal:
+          path: spec
+          value:
+            kagent: {}
+            substrate:
+              workerPoolRef:
+                name: kagent-default
+              snapshotPolicy:
+                location: s3://ate-snapshots/kagent/
+
+  - it: refuses an empty tool name
+    set:
+      agents[0].tools: [""]
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/agents/0/tools/0'"
+
+  - it: refuses an agent without an audience of its own kind
+    set:
+      agents[0].audience: kagent-runtime
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/agents/0/audience'"
+
+  - it: refuses an agent without a model
+    set:
+      agents[0].model: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/agents/0/model'"

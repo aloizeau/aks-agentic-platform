@@ -1,0 +1,16 @@
+# What runs the agents. The kagent chart can render the same object, but only
+# together with third-party harnesses: it stays off there.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Harness
+metadata:
+  name: kagent-default
+  namespace: {{ .Release.Namespace }}
+spec:
+  kagent: {}
+  substrate:
+    # The WorkerPool of the kagent chart.
+    workerPoolRef:
+      name: kagent-default
+    # The bucket the substrate chart creates in RustFS.
+    snapshotPolicy:
+      location: s3://ate-snapshots/kagent/

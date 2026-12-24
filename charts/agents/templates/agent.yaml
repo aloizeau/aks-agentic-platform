@@ -1,0 +1,28 @@
+{{- range .Values.agents }}
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  harnessRef:
+    name: kagent-default
+  template:
+    inline:
+      description: {{ .description | quote }}
+      systemPrompt: {{ .systemPrompt | quote }}
+      modelConfig:
+        name: {{ .name }}
+      {{- with .tools }}
+      tools:
+        - mcp:
+            # The kagent-tools server of the kagent chart. Without a list, an
+            # agent would get all its tools.
+            server:
+              kind: RemoteMCPServer
+              name: kagent-tool-server
+            tools:
+              {{- toYaml . | nindent 14 }}
+      {{- end }}
+{{- end }}

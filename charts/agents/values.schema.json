@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["gatewayBaseUrl", "agents", "callers"],
+  "definitions": {
+    "dnsLabel": {
+      "type": "string",
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+    }
+  },
+  "properties": {
+    "gatewayBaseUrl": { "type": "string", "pattern": "^https?://[^/]+" },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description", "systemPrompt", "model", "audience", "tools"],
+        "properties": {
+          "name": { "$ref": "#/definitions/dnsLabel" },
+          "description": { "type": "string", "minLength": 1 },
+          "systemPrompt": { "type": "string", "minLength": 1 },
+          "model": { "type": "string", "minLength": 1 },
+          "audience": { "type": "string", "maxLength": 512, "pattern": "^agent-." },
+          "tools": {
+            "type": "array",
+            "maxItems": 50,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "callers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["portalNamespace", "gatewayNamespace", "gatewayName", "substrateNamespace"],
+      "properties": {
+        "portalNamespace": { "$ref": "#/definitions/dnsLabel" },
+        "gatewayNamespace": { "$ref": "#/definitions/dnsLabel" },
+        "gatewayName": { "$ref": "#/definitions/dnsLabel" },
+        "substrateNamespace": { "$ref": "#/definitions/dnsLabel" }
+      }
+    }
+  }
+}

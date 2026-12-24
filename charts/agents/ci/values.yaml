@@ -1,0 +1,16 @@
+# Fake values, as Terraform sets them: an agent without tools, one with.
+agents:
+  - name: example-guide
+    description: Example without tools.
+    systemPrompt: Answer briefly.
+    model: gpt-medium-foundry
+    audience: agent-example-guide
+    tools: []
+  - name: example-observer
+    description: Example with tools.
+    systemPrompt: |
+      Answer briefly.
+      Change nothing.
+    model: gpt-medium-foundry
+    audience: agent-example-observer
+    tools: [k8s_get_resources, k8s_get_events]

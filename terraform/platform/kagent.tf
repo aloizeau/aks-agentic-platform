@@ -242,3 +242,117 @@ resource "helm_release" "substrate" {
 
   depends_on = [helm_release.substrate_atelet]
 }
+
+# The controller, the UI, the read-only Kubernetes tools and the pool of workers.
+resource "helm_release" "kagent" {
+  count = var.kagent_enabled ? 1 : 0
+
+  name       = "kagent"
+  namespace  = local.kagent_namespace
+  repository = "oci://ghcr.io/kagent-dev/kagent/helm"
+  chart      = "kagent"
+  version    = "1.1.1"
+
+  values = [yamlencode({
+    # What the kagent CLI sets and the chart does not default to.
+    controller = { substrateClientCertificate = { enabled = true } }
+    config = {
+      # The controller trusts the bearer token it gets, without verifying it: the
+      # network policies of the agents chart are what protects it. oid is the
+      # same for one person in LibreChat and in the UI, sub is not.
+      server = { auth = { mode = "trusted-proxy", userIdClaim = "oid" } }
+      substrate = {
+        apiEndpoint = "dns:///api.${local.substrate_namespace}.svc:443"
+        routerUrl   = "https://atenet-router.${local.substrate_namespace}.svc:443"
+      }
+    }
+    substrateWorkerPool = {
+      create      = true
+      workerImage = "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0"
+      # None by default. The limits are the capacity shared by awake agents.
+      template = {
+        resources = {
+          requests = { cpu = "250m", memory = "512Mi" }
+          limits   = { cpu = "2", memory = "2Gi" }
+        }
+      }
+    }
+
+    # The agents chart brings the harness and one ModelConfig per agent. null
+    # drops the default model, which needs an API key.
+    harnesses = { enabled = false }
+    providers = null
+    examples  = { enabled = false }
+
+    # Without readOnly, the tools are bound to a cluster administrator role.
+    "kagent-tools" = { enabled = true, rbac = { readOnly = true } }
+
+    ui = merge(
+      { auth = { ssoRedirectPath = "/oauth2/start" } },
+      { for name, host in { externalUrl = local.kagent_host } : name => "https://${host}" if host != null },
+    )
+    "oauth2-proxy" = { enabled = false }
+  })]
+
+  wait    = true
+  atomic  = true
+  timeout = 600
+
+  depends_on = [helm_release.substrate]
+}
+
+# The agents, what runs them, and who may reach the kagent controller and UI.
+resource "helm_release" "agents" {
+  count = var.kagent_enabled ? 1 : 0
+
+  name      = "agents"
+  namespace = local.kagent_namespace
+  chart     = "${path.module}/../../charts/agents"
+  version   = "0.1.0"
+
+  values = [yamlencode({
+    gatewayBaseUrl = local.gateway_base_url
+    agents = [
+      for name, agent in var.agents : {
+        name         = name
+        description  = agent.description
+        systemPrompt = agent.system_prompt
+        # Empty for an unknown alias: the precondition below reports it.
+        model    = lookup(local.published_name_by_alias, agent.model_alias, "")
+        audience = local.agent_audiences[name]
+        tools    = agent.tools
+      }
+    ]
+    callers = {
+      portalNamespace    = local.portal_namespace
+      gatewayNamespace   = local.gateway_namespace
+      gatewayName        = local.gateway_name
+      substrateNamespace = local.substrate_namespace
+    }
+  })]
+
+  wait   = true
+  atomic = true
+
+  lifecycle {
+    precondition {
+      condition = alltrue([
+        for agent in values(var.agents) : contains(keys(local.published_name_by_alias), agent.model_alias)
+      ])
+      error_message = format(
+        "These agents call a model alias that the gateway does not publish: %s. Published aliases: %s.",
+        join(", ", [
+          for name, agent in var.agents : "${name} (${agent.model_alias})"
+          if !contains(keys(local.published_name_by_alias), agent.model_alias)
+        ]),
+        join(", ", keys(local.published_name_by_alias)),
+      )
+    }
+  }
+
+  depends_on = [
+    helm_release.kagent,
+    helm_release.gateway,
+    helm_release.models,
+  ]
+}

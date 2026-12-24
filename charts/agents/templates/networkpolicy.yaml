@@ -1,0 +1,63 @@
+# In trusted-proxy mode the controller reads the user from a token it does not
+# verify: only callers that check tokens first may reach it. Kubelet probes come
+# from the node, which Cilium admits whatever the policies say. The worker pods
+# get no policy: their traffic belongs to Agent Substrate.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kagent-ui
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kagent
+      app.kubernetes.io/instance: kagent
+      app.kubernetes.io/component: ui
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.callers.portalNamespace | quote }}
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# The TLS port 8444 stays closed: nothing here is configured to use it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kagent-controller
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kagent
+      app.kubernetes.io/instance: kagent
+      app.kubernetes.io/component: controller
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # nginx in the UI pod forwards /api, /a2a and /mcp.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: ui
+        # The internal gateway forwards /mcp.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.callers.gatewayNamespace | quote }}
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: {{ .Values.callers.gatewayName | quote }}
+        # The agents call back through the egress proxy of Agent Substrate.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.callers.substrateNamespace | quote }}
+          podSelector:
+            matchLabels:
+              app: atenet-egress
+      ports:
+        - protocol: TCP
+          port: 8083

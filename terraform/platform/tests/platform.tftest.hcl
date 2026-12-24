@@ -397,7 +397,7 @@ run "nothing_public_when_the_state_has_no_public_outputs" {
         gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
         librechat_client_id  = "33333333-0000-0000-0000-000000000002"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
-        models               = { gpt-light = { deployment = "gpt-light" } }
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
         foundry_account_name = "aif-agtevt"
         foundry_project_name = "proj-agtevt"
         workload_identities = {
@@ -442,7 +442,7 @@ run "public_gateway_follows_public_hosts" {
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
-        models               = { gpt-light = { deployment = "gpt-light" } }
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
         foundry_account_name = "aif-agtevt"
         foundry_project_name = "proj-agtevt"
         workload_identities = {
@@ -624,6 +624,11 @@ run "extra_models" {
 
 run "other_aliases_follow_in_order" {
   command = plan
+
+  # The default agents call gpt-medium, which is missing here.
+  variables {
+    kagent_enabled = false
+  }
 
   override_data {
     target          = data.terraform_remote_state.azure
@@ -853,6 +858,11 @@ run "librechat_title_model_without_gpt_light" {
 run "librechat_needs_a_published_model" {
   command = plan
 
+  # The default agents call gpt-medium, which is missing here.
+  variables {
+    kagent_enabled = false
+  }
+
   override_data {
     target          = data.terraform_remote_state.azure
     override_during = plan
@@ -923,9 +933,9 @@ run "kagent_defaults" {
   assert {
     condition = alltrue([
       for agent in values(var.agents) :
-      agent.model_alias == "gpt-medium" && length(agent.tools) == 0 && length(agent.description) > 0 && length(agent.system_prompt) > 0
+      agent.model_alias == "gpt-medium" && length(agent.description) > 0 && length(agent.system_prompt) > 0
     ])
-    error_message = "The default agents call gpt-medium, have no tool and say what they are."
+    error_message = "The default agents call gpt-medium and say what they are."
   }
 }
 
@@ -947,7 +957,7 @@ run "kagent_host_follows_public_hosts" {
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
-        models               = { gpt-light = { deployment = "gpt-light" } }
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
         foundry_account_name = "aif-agtevt"
         foundry_project_name = "proj-agtevt"
         workload_identities = {
@@ -966,6 +976,10 @@ run "kagent_host_follows_public_hosts" {
   assert {
     condition     = local.kagent_host == "kagent.example.org"
     error_message = "kagent_host must be the kagent public host of phase 1."
+  }
+  assert {
+    condition     = yamldecode(helm_release.kagent[0].values[0]).ui.externalUrl == "https://kagent.example.org"
+    error_message = "kagent must build its links on its public host."
   }
 }
 
@@ -1353,7 +1367,7 @@ run "kagent_host_reaches_the_gateway_only_when_public" {
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
-        models               = { gpt-light = { deployment = "gpt-light" } }
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
         foundry_account_name = "aif-agtevt"
         foundry_project_name = "proj-agtevt"
         workload_identities = {
@@ -1389,6 +1403,189 @@ run "gateway_waits_for_substrate" {
   }
 }
 
+run "kagent_is_pinned_and_in_trusted_proxy_mode" {
+  command = plan
+
+  assert {
+    condition = (
+      length(helm_release.kagent) == 1 &&
+      helm_release.kagent[0].name == "kagent" &&
+      helm_release.kagent[0].namespace == "kagent" &&
+      helm_release.kagent[0].repository == "oci://ghcr.io/kagent-dev/kagent/helm" &&
+      helm_release.kagent[0].chart == "kagent" &&
+      helm_release.kagent[0].version == "1.1.1" &&
+      helm_release.kagent[0].wait == true &&
+      helm_release.kagent[0].atomic == true &&
+      helm_release.kagent[0].timeout == 600
+    )
+    error_message = "kagent must be 1.1.1 from ghcr.io, atomic, in kagent."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.kagent[0].values[0]).config.server.auth.mode == "trusted-proxy" &&
+      yamldecode(helm_release.kagent[0].values[0]).config.server.auth.userIdClaim == "oid"
+    )
+    error_message = "The default mode authenticates nobody: kagent must read the user from the token, by oid."
+  }
+  # The whole document: a value this chart does not know has no effect and gives
+  # no error, so nothing may slip in.
+  assert {
+    condition = jsonencode(yamldecode(helm_release.kagent[0].values[0])) == jsonencode({
+      controller = { substrateClientCertificate = { enabled = true } }
+      config = {
+        server = { auth = { mode = "trusted-proxy", userIdClaim = "oid" } }
+        substrate = {
+          apiEndpoint = "dns:///api.ate-system.svc:443"
+          routerUrl   = "https://atenet-router.ate-system.svc:443"
+        }
+      }
+      harnesses = { enabled = false }
+      providers = null
+      substrateWorkerPool = {
+        create      = true
+        workerImage = "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0"
+        template = {
+          resources = {
+            requests = { cpu = "250m", memory = "512Mi" }
+            limits   = { cpu = "2", memory = "2Gi" }
+          }
+        }
+      }
+      ui             = { auth = { ssoRedirectPath = "/oauth2/start" } }
+      examples       = { enabled = false }
+      "kagent-tools" = { enabled = true, rbac = { readOnly = true } }
+      "oauth2-proxy" = { enabled = false }
+    })
+    error_message = "kagent must get the values the kagent CLI sets, and nothing for its public URL without public_hosts."
+  }
+  assert {
+    condition     = strcontains(split("\n}\n", split("resource \"helm_release\" \"${helm_release.kagent[0].name}\" {", file("kagent.tf"))[1])[0], "depends_on = [helm_release.substrate]")
+    error_message = "kagent must be installed after substrate."
+  }
+}
+
+# Without readOnly the chart binds the tool server to a cluster administrator.
+run "kagent_tools_are_read_only" {
+  command = plan
+
+  assert {
+    condition     = yamldecode(helm_release.kagent[0].values[0])["kagent-tools"].rbac.readOnly == true
+    error_message = "The Kubernetes tools must be read-only."
+  }
+}
+
+# The harness comes from the agents chart.
+run "third_party_harnesses_are_not_rendered" {
+  command = plan
+
+  assert {
+    condition     = yamldecode(helm_release.kagent[0].values[0]).harnesses == { enabled = false }
+    error_message = "The harnesses of the kagent chart must stay off."
+  }
+}
+
+run "agents_use_the_published_medium_model" {
+  command = plan
+
+  assert {
+    condition = (
+      length(helm_release.agents) == 1 &&
+      helm_release.agents[0].name == "agents" &&
+      helm_release.agents[0].namespace == "kagent" &&
+      helm_release.agents[0].repository == null &&
+      endswith(helm_release.agents[0].chart, "/charts/agents") &&
+      helm_release.agents[0].version == yamldecode(file("${helm_release.agents[0].chart}/Chart.yaml")).version &&
+      helm_release.agents[0].wait == true &&
+      helm_release.agents[0].atomic == true
+    )
+    error_message = "agents must install the local chart, at its version, in kagent."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.agents[0].values[0]).gatewayBaseUrl == "http://ai-gateway.agentgateway-system.svc.cluster.local/v1" &&
+      alltrue([for a in yamldecode(helm_release.agents[0].values[0]).agents : a.model == "gpt-medium-foundry"])
+    )
+    error_message = "By default the agents must call gpt-medium-foundry through the gateway."
+  }
+  # The gateway accepts these audiences only.
+  assert {
+    condition = (
+      jsonencode([for a in yamldecode(helm_release.agents[0].values[0]).agents : a.audience]) ==
+      jsonencode(yamldecode(helm_release.gateway.values[1]).agents.audiences)
+    )
+    error_message = "Each agent must use the audience the gateway accepts for it."
+  }
+  assert {
+    condition = yamldecode(helm_release.agents[0].values[0]).callers == {
+      portalNamespace    = "portal"
+      gatewayNamespace   = "agentgateway-system"
+      gatewayName        = "ai-gateway"
+      substrateNamespace = "ate-system"
+    }
+    error_message = "The network policies must name the portal, the internal gateway and Substrate."
+  }
+}
+
+run "agents_follow_kagent_gateway_and_models" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for dependency in ["helm_release.kagent,", "helm_release.gateway,", "helm_release.models,"] :
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"${helm_release.agents[0].name}\" {", file("kagent.tf"))[1])[0], dependency)
+    ])
+    error_message = "agents must be installed after kagent, gateway and models."
+  }
+}
+
+run "default_agents_are_two" {
+  command = plan
+
+  assert {
+    condition     = jsonencode([for a in yamldecode(helm_release.agents[0].values[0]).agents : a.name]) == jsonencode(["cluster-observer", "platform-guide"])
+    error_message = "The default agents are cluster-observer and platform-guide."
+  }
+  # Listing tools here, by name: none of them writes, and none reads pod logs.
+  assert {
+    condition = (
+      length(var.agents["platform-guide"].tools) == 0 &&
+      var.agents["cluster-observer"].tools == tolist(["k8s_get_resources", "k8s_describe_resource", "k8s_get_events"])
+    )
+    error_message = "platform-guide has no tool, cluster-observer three that only read."
+  }
+}
+
+run "agents_may_call_the_other_models" {
+  command = plan
+
+  variables {
+    local_model    = { name = "Qwen3.5", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
+    scaleway_model = { name = "mistral", base_url = "https://api.scaleway.ai/v1", served_model = "mistral-small" }
+    agents = {
+      a = { description = "d", system_prompt = "p", model_alias = "gpt-light" }
+      b = { description = "d", system_prompt = "p", model_alias = "Qwen3.5" }
+      c = { description = "d", system_prompt = "p", model_alias = "mistral" }
+    }
+  }
+
+  assert {
+    condition = jsonencode([for a in yamldecode(helm_release.agents[0].values[0]).agents : a.model]) == jsonencode([
+      "gpt-light-foundry", "Qwen3.5-local-gpu", "mistral-scaleway",
+    ])
+    error_message = "An alias is a Foundry alias, or the name of the local or Scaleway model."
+  }
+}
+
+run "agents_need_a_published_model" {
+  command = plan
+
+  variables {
+    agents = { a = { description = "d", system_prompt = "p", model_alias = "gpt-unknown" } }
+  }
+
+  expect_failures = [helm_release.agents]
+}
+
 run "nothing_from_kagent_when_disabled" {
   command = plan
 
@@ -1409,7 +1606,9 @@ run "nothing_from_kagent_when_disabled" {
       length(helm_release.substrate) == 0 &&
       length(random_password.rustfs_access_key) == 0 &&
       length(random_password.rustfs_secret_key) == 0 &&
-      length(kubernetes_secret_v1.rustfs_credentials) == 0
+      length(kubernetes_secret_v1.rustfs_credentials) == 0 &&
+      length(helm_release.kagent) == 0 &&
+      length(helm_release.agents) == 0
     )
     error_message = "With kagent_enabled = false nothing of kagent.tf may exist."
   }

@@ -1,0 +1,91 @@
+suite: Network policies
+release:
+  name: agents
+  namespace: kagent
+templates:
+  - networkpolicy.yaml
+tests:
+  - it: ui_accepts_only_the_portal
+    documentSelector:
+      path: metadata.name
+      value: kagent-ui
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+      - isAPIVersion:
+          of: networking.k8s.io/v1
+      - equal:
+          path: metadata.namespace
+          value: kagent
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: kagent
+                app.kubernetes.io/instance: kagent
+                app.kubernetes.io/component: ui
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: portal
+                ports:
+                  - protocol: TCP
+                    port: 8080
+
+  # In "from", a namespace and a pod selector of one entry must both match.
+  - it: controller_accepts_only_ui_gateway_and_egress
+    documentSelector:
+      path: metadata.name
+      value: kagent-controller
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+      - equal:
+          path: metadata.namespace
+          value: kagent
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: kagent
+                app.kubernetes.io/instance: kagent
+                app.kubernetes.io/component: controller
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: kagent
+                        app.kubernetes.io/instance: kagent
+                        app.kubernetes.io/component: ui
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: agentgateway-system
+                    podSelector:
+                      matchLabels:
+                        gateway.networking.k8s.io/gateway-name: ai-gateway
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: ate-system
+                    podSelector:
+                      matchLabels:
+                        app: atenet-egress
+                ports:
+                  - protocol: TCP
+                    port: 8083
+
+  - it: leaves every other pod alone, workers included
+    asserts:
+      - hasDocuments:
+          count: 2
+
+  - it: refuses an empty caller, whose selector would match nothing
+    set:
+      callers.portalNamespace: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/callers/portalNamespace'"

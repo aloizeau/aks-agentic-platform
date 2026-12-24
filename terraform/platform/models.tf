@@ -42,6 +42,14 @@ locals {
   published_models = [
     for model in concat(local.foundry_models, local.local_models, local.scaleway_models) : model.publishedName
   ]
+
+  # What an agent names in model_alias: a Foundry alias, or the name of the local
+  # or Scaleway model. A Foundry alias wins over the same name elsewhere.
+  published_name_by_alias = merge(
+    { for m in [var.scaleway_model] : m.name => local.scaleway_models[0].publishedName if m != null },
+    { for m in [var.local_model] : m.name => local.local_models[0].publishedName if m != null },
+    { for i, alias in local.foundry_aliases : alias => local.foundry_models[i].publishedName },
+  )
 }
 
 resource "helm_release" "models" {

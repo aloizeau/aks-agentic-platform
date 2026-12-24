@@ -12,13 +12,11 @@ locals {
   gateway_name      = "ai-gateway"
   gateway_base_url  = "http://${local.gateway_name}.${local.gateway_namespace}.svc.cluster.local/v1"
 
-  # Read by the releases added next: drop each tflint-ignore with the first use.
   # Imposed by the upstream charts and by the federated identities of phase 1.
   kagent_namespace    = "kagent"
   substrate_namespace = "ate-system"
   podcert_namespace   = "podcertificate-controller-system"
-  # tflint-ignore: terraform_unused_declarations
-  portal_namespace = "portal"
+  portal_namespace    = "portal"
 
   # Given to both substrate and substrate-atelet: they must match.
   substrate_preview = ["PerTemplateSnapshotLocation", "GoldenEgressPolicy"]
