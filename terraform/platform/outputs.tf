@@ -7,3 +7,8 @@ output "published_models" {
   description = "Model names callers send to the gateway."
   value       = local.published_models
 }
+
+output "agents" {
+  description = "Names of the agents published with kagent. Empty when kagent_enabled is false."
+  value       = [for name in keys(var.agents) : name if var.kagent_enabled]
+}

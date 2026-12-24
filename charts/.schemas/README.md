@@ -17,6 +17,21 @@ AGENTGATEWAY_VERSION=<version> AGENTGATEWAY_CRDS_SHA256=<checksum> charts/.schem
 
 For a new agentgateway version, change both values: the checksum is that of the three CRD files, concatenated in the order of the script.
 
+The schemas of every kagent and Agent Substrate kind are generated the same way, by `fetch-kagent.sh`:
+
+| Kinds | Source |
+|---|---|
+| `Agent`, `AgentTemplate`, `EgressPolicy`, `Harness`, `ModelConfig`, `ModelProviderConfig`, `RemoteMCPServer`, `SandboxTemplate` (`api.kagent.dev/v1alpha3`) | kagent v1.1.1, `helm/kagent-crds/templates/` |
+| `CSIDriverConfig`, `SandboxConfig`, `WorkerPool` (`ate.dev/v1`) | Agent Substrate v1.1.0, `charts/substrate-crds/templates/` |
+
+The tags and the checksum of each CRD file are in the script. CI runs it before kubeconform; locally:
+
+```sh
+charts/.schemas/fetch-kagent.sh
+```
+
+For a new version, change the tag and the checksums in the script, and the version in `terraform/platform/kagent.tf`.
+
 CEL rules (`x-kubernetes-validations`) are not part of JSON Schema: only the API server checks them.
 
 ## Regenerate the committed schemas

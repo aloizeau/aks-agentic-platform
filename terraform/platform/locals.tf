@@ -11,4 +11,23 @@ locals {
   gateway_namespace = "agentgateway-system"
   gateway_name      = "ai-gateway"
   gateway_base_url  = "http://${local.gateway_name}.${local.gateway_namespace}.svc.cluster.local/v1"
+
+  # Read by the releases added next: drop each tflint-ignore with the first use.
+  # Imposed by the upstream charts and by the federated identities of phase 1.
+  kagent_namespace    = "kagent"
+  substrate_namespace = "ate-system"
+  podcert_namespace   = "podcertificate-controller-system"
+  # tflint-ignore: terraform_unused_declarations
+  portal_namespace = "portal"
+
+  # Issuer of the JWTs Substrate signs for the agents.
+  # tflint-ignore: terraform_unused_declarations
+  substrate_issuer = "https://idp.ate-system.svc"
+
+  # One token audience per agent: the gateway limits each agent on it.
+  # tflint-ignore: terraform_unused_declarations
+  agent_audiences = { for name in keys(var.agents) : name => "agent-${name}" if var.kagent_enabled }
+
+  # tflint-ignore: terraform_unused_declarations
+  kagent_host = try(local.public_hosts.kagent, null)
 }

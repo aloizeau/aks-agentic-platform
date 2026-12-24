@@ -70,6 +70,11 @@ variables {
   model_prices                      = null
   local_model                       = null
   scaleway_model                    = null
+
+  kagent_enabled                        = null
+  agents                                = null
+  agent_token_limit_per_hour            = null
+  mcp_request_limit_per_user_per_minute = null
 }
 
 run "defaults" {
@@ -848,4 +853,266 @@ run "librechat_needs_a_published_model" {
   }
 
   expect_failures = [helm_release.librechat]
+}
+
+# -----------------------------------------------------------------------------
+# kagent
+# -----------------------------------------------------------------------------
+run "kagent_defaults" {
+  command = plan
+
+  assert {
+    condition = (
+      var.kagent_enabled == true &&
+      var.agent_token_limit_per_hour == 200000 &&
+      var.mcp_request_limit_per_user_per_minute == 30
+    )
+    error_message = "kagent must be on by default, with the documented limits."
+  }
+  assert {
+    condition = (
+      local.kagent_namespace == "kagent" &&
+      local.substrate_namespace == "ate-system" &&
+      local.podcert_namespace == "podcertificate-controller-system" &&
+      local.portal_namespace == "portal" &&
+      local.substrate_issuer == "https://idp.ate-system.svc" &&
+      local.kagent_host == null
+    )
+    error_message = "The namespaces and the issuer are imposed by the upstream charts; no kagent host without public_hosts."
+  }
+  assert {
+    condition = jsonencode(local.agent_audiences) == jsonencode({
+      cluster-observer = "agent-cluster-observer"
+      platform-guide   = "agent-platform-guide"
+    })
+    error_message = "Each agent has its own token audience, agent-<name>."
+  }
+  assert {
+    condition     = jsonencode(output.agents) == jsonencode(["cluster-observer", "platform-guide"])
+    error_message = "The agents output must list the agent names."
+  }
+  assert {
+    condition = alltrue([
+      for agent in values(var.agents) :
+      agent.model_alias == "gpt-medium" && length(agent.tools) == 0 && length(agent.description) > 0 && length(agent.system_prompt) > 0
+    ])
+    error_message = "The default agents call gpt-medium, have no tool and say what they are."
+  }
+}
+
+run "kagent_host_follows_public_hosts" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = local.kagent_host == "kagent.example.org"
+    error_message = "kagent_host must be the kagent public host of phase 1."
+  }
+}
+
+run "kagent_namespaces_carry_the_expected_labels" {
+  command = plan
+
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.kagent) == 1 &&
+      kubernetes_namespace_v1.kagent[0].metadata[0].name == "kagent" &&
+      kubernetes_namespace_v1.kagent[0].metadata[0].labels == tomap({
+        "pod-security.kubernetes.io/enforce" = "privileged"
+        "ate.dev/api-access"                 = "true"
+      })
+    )
+    error_message = "kagent runs the privileged workers and must reach the Substrate API."
+  }
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.substrate) == 1 &&
+      kubernetes_namespace_v1.substrate[0].metadata[0].name == "ate-system" &&
+      kubernetes_namespace_v1.substrate[0].metadata[0].labels == tomap({
+        "pod-security.kubernetes.io/enforce" = "privileged"
+      })
+    )
+    error_message = "ate-system needs Pod Security privileged: atelet uses the host."
+  }
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.podcert) == 1 &&
+      kubernetes_namespace_v1.podcert[0].metadata[0].name == "podcertificate-controller-system" &&
+      length(coalesce(kubernetes_namespace_v1.podcert[0].metadata[0].labels, {})) == 0
+    )
+    error_message = "The podcert namespace takes no security label."
+  }
+}
+
+run "kagent_crds_are_pinned" {
+  command = plan
+
+  assert {
+    condition = (
+      length(helm_release.kagent_crds) == 1 &&
+      helm_release.kagent_crds[0].name == "kagent-crds" &&
+      helm_release.kagent_crds[0].namespace == "kagent" &&
+      helm_release.kagent_crds[0].repository == "oci://ghcr.io/kagent-dev/kagent/helm" &&
+      helm_release.kagent_crds[0].chart == "kagent-crds" &&
+      helm_release.kagent_crds[0].version == "1.1.1" &&
+      helm_release.kagent_crds[0].wait == true &&
+      helm_release.kagent_crds[0].atomic == true
+    )
+    error_message = "kagent-crds must be 1.1.1 from ghcr.io, atomic, in kagent."
+  }
+  assert {
+    condition = (
+      length(helm_release.substrate_crds) == 1 &&
+      helm_release.substrate_crds[0].name == "substrate-crds" &&
+      helm_release.substrate_crds[0].namespace == "ate-system" &&
+      helm_release.substrate_crds[0].repository == "oci://ghcr.io/kagent-dev/substrate/helm" &&
+      helm_release.substrate_crds[0].chart == "substrate-crds" &&
+      helm_release.substrate_crds[0].version == "1.1.0" &&
+      helm_release.substrate_crds[0].wait == true &&
+      helm_release.substrate_crds[0].atomic == true
+    )
+    error_message = "substrate-crds must be 1.1.0 from ghcr.io, atomic, in ate-system."
+  }
+  # A plan does not show depends_on: read it in the body of the resources.
+  assert {
+    condition = alltrue([
+      for name in [helm_release.kagent_crds[0].name, helm_release.substrate_crds[0].name] : alltrue([
+        for dependency in [
+          "helm_release.agentgateway,",
+          "kubernetes_namespace_v1.kagent,",
+          "kubernetes_namespace_v1.substrate,",
+          "kubernetes_namespace_v1.podcert,",
+          ] : strcontains(
+          split("\n}\n", split("resource \"helm_release\" \"${replace(name, "-", "_")}\" {", file("kagent.tf"))[1])[0],
+          dependency,
+        )
+      ])
+    ])
+    error_message = "The CRDs come after agentgateway and the three namespaces."
+  }
+}
+
+run "nothing_from_kagent_when_disabled" {
+  command = plan
+
+  variables {
+    kagent_enabled = false
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.kagent) == 0 &&
+      length(kubernetes_namespace_v1.substrate) == 0 &&
+      length(kubernetes_namespace_v1.podcert) == 0 &&
+      length(helm_release.kagent_crds) == 0 &&
+      length(helm_release.substrate_crds) == 0
+    )
+    error_message = "With kagent_enabled = false nothing of kagent.tf may exist."
+  }
+  assert {
+    condition     = length(local.agent_audiences) == 0 && length(output.agents) == 0
+    error_message = "With kagent_enabled = false there is no audience and no agent."
+  }
+}
+
+run "no_agent_is_needed_when_disabled" {
+  command = plan
+
+  variables {
+    kagent_enabled = false
+    agents         = {}
+  }
+
+  assert {
+    condition     = length(output.agents) == 0
+    error_message = "An empty map of agents must be accepted when kagent is off."
+  }
+}
+
+run "agent_names_are_validated" {
+  command = plan
+
+  variables {
+    agents = { Mon_Agent = { description = "d", system_prompt = "p" } }
+  }
+
+  expect_failures = [var.agents]
+}
+
+run "agent_names_are_at_most_forty_characters" {
+  command = plan
+
+  variables {
+    agents = { "a-name-of-forty-one-characters-is-too-bad" = { description = "d", system_prompt = "p" } }
+  }
+
+  expect_failures = [var.agents]
+}
+
+run "at_least_one_agent" {
+  command = plan
+
+  variables {
+    agents = {}
+  }
+
+  expect_failures = [var.agents]
+}
+
+run "at_most_sixteen_agents" {
+  command = plan
+
+  variables {
+    agents = { for i in range(17) : "agent-${i}" => { description = "d", system_prompt = "p" } }
+  }
+
+  expect_failures = [var.agents]
+}
+
+run "limits_are_bounded" {
+  command = plan
+
+  variables {
+    agent_token_limit_per_hour            = 0
+    mcp_request_limit_per_user_per_minute = 2147483648
+  }
+
+  expect_failures = [var.agent_token_limit_per_hour, var.mcp_request_limit_per_user_per_minute]
+}
+
+run "limits_are_bounded_on_the_other_side" {
+  command = plan
+
+  variables {
+    agent_token_limit_per_hour            = 2147483648
+    mcp_request_limit_per_user_per_minute = 0
+  }
+
+  expect_failures = [var.agent_token_limit_per_hour, var.mcp_request_limit_per_user_per_minute]
 }

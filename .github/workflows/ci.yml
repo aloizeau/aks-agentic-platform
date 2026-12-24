@@ -71,10 +71,11 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/kubeconform.tar.gz" https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz
           echo "c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3  $RUNNER_TEMP/kubeconform.tar.gz" | sha256sum -c -
           sudo tar -xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C /usr/local/bin kubeconform
-      - name: Generate the agentgateway schemas
+      - name: Generate the schemas that are not committed
         run: |
           python3 -c 'import yaml' || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
           charts/.schemas/fetch-agentgateway.sh
+          charts/.schemas/fetch-kagent.sh
       - name: Helm lint, unittest and kubeconform
         run: |
           shopt -s nullglob
