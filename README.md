@@ -146,35 +146,89 @@ Terraform registers no resource provider, so a plan changes nothing in the subsc
 
 **A first apply may fail with 403 on Key Vault secret writes**, despite the built-in 90 second wait for role propagation. Running `deploy.ps1` again is safe.
 
-### Check after the deployment
+### First platform deployment
 
-`Test-Platform.ps1` prints one `OUI` or `NON` line per check: 401 without a token, the model list, one call to `gpt-light` (billed per token), and 404 on an unknown model. Check the rest by hand. `kubectl` needs the credentials of the cluster, which `start.ps1` also fetches:
+**Deploy first without `public_exposure`.** Run `Test-Platform.ps1` and the checks below, then set `public_exposure` and run `deploy.ps1` and `deploy-platform.ps1` again.
+
+`kubectl` needs the credentials of the cluster, which `start.ps1` also fetches:
 
 ```powershell
 az aks get-credentials --resource-group rg-<prefix> --name aks-<prefix> --admin
 ```
 
-1. **No refused object.** The models are accepted and the ExternalSecrets are synced:
+Before the first `deploy-platform.ps1`, the Gateway API CRDs must not exist on the cluster: Helm refuses to take over objects it did not create. This command must answer `NotFound`:
 
-   ```powershell
-   kubectl get agentgatewaymodels,externalsecrets -A
-   ```
+```powershell
+kubectl get crd gateways.gateway.networking.k8s.io
+```
 
-2. **DNS** (with `public_exposure`). `<subdomain>.<zone>` must resolve to the static IP, shown by `terraform -chdir=terraform output public_ip_address`. The certificate cannot be issued before that.
-3. **Certificate** (with `public_exposure`). It must become ready:
+### Check after the deployment
 
-   ```powershell
-   kubectl get certificate -n agentgateway-system
-   ```
+`Test-Platform.ps1` prints one `OUI` or `NON` line per check: 401 without a token, the model list, one call to `gpt-light` (billed per token), and 404 on an unknown model. If the first line reports 200, the gateway serves models without authentication: do not publish anything.
 
-   The issuer is Let's Encrypt **production**, which has rate limits: fix the cause of a failure before you try again.
-4. **Sign-in.** Open `https://<subdomain>.<zone>` and sign in with Entra ID. Without `public_exposure`, run the command below and open `http://localhost:3080`:
+The call uses the first published model whose name starts with `gpt-light`. If there is none (deployment disabled, or `model_label_format` that starts with something else), that check reports `NON` and the others still run.
+
+Check the rest by hand.
+
+| Check | Command | Expected |
+|---|---|---|
+| Models accepted | `kubectl get agentgatewaymodels -A -o custom-columns="NAME:.metadata.name,ACCEPTED:.status.parents[*].conditions[?(@.type=='Accepted')].status,REFS:.status.parents[*].conditions[?(@.type=='ResolvedRefs')].status"` | `True` in both columns. A plain `kubectl get` does not show the status |
+| Policies accepted | `kubectl get agentgatewaypolicies -A` | `ACCEPTED` and `ATTACHED` are `True` |
+| Key Vault read | `kubectl get secretstores,externalsecrets -A` | `READY` is `True` everywhere |
+| Internal gateway not published | `kubectl -n agentgateway-system get service ai-gateway` | Type `ClusterIP`, no external IP |
+| Identity of the gateway | `kubectl -n agentgateway-system describe pod -l gateway.networking.k8s.io/gateway-name=ai-gateway` | The variables `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE` are set |
+| LibreChat | `kubectl -n librechat get pods,pvc` | Pods running, volumes bound |
+
+To see why a model or a policy is refused, add `-o yaml` to `kubectl get` and read the `message` of its conditions.
+
+Then, in this order:
+
+1. **Sign-in.** Without `public_exposure`, run the command below and open `http://localhost:3080`. With it, open `https://<subdomain>.<zone>`.
 
    ```powershell
    kubectl -n librechat port-forward service/librechat 3080:3080
    ```
 
-5. **Model list.** Sign in as each user, check that LibreChat shows the published models, and send a message.
+2. **Model list.** Sign in as each user, check that LibreChat shows the published models, and send a message. Ask for one long answer too, through the public address once it exists: it must not be cut off.
+3. **Limit per user.** Set `request_limit_per_user_per_minute = 2` in `terraform/platform/terraform.tfvars`, run `deploy-platform.ps1`, then `Test-Platform.ps1` twice within a minute. Some lines must report `réponse 429`, while another user can still send a message. Restore the value and deploy again.
+4. **User label on the metrics.** Run the command below, then look for `user="` in `http://127.0.0.1:15020/metrics`.
+
+   ```powershell
+   kubectl -n agentgateway-system port-forward deployment/ai-gateway 15020
+   ```
+
+5. **Stop and start.** After `stop.ps1` and `start.ps1`, `Test-Platform.ps1` still passes.
+6. **Destruction**, when you remove the platform. After `destroy-platform.ps1`, the command below prints nothing (`data.` lines do not count), and `destroy.ps1` no longer refuses to run.
+
+   ```powershell
+   terraform -chdir=terraform/platform state list
+   ```
+
+With `public_exposure`, also check:
+
+1. **DNS.** `<subdomain>.<zone>` must resolve to the static IP. The certificate cannot be issued before that. The same address must be the external IP of the public gateway:
+
+   ```powershell
+   terraform -chdir=terraform output public_ip_address
+   kubectl -n agentgateway-system get service public-gateway
+   ```
+
+2. **Listeners.** In the status of the Gateway, the `http` listener must be `Programmed` even while `https-chat` waits for its certificate. Otherwise the challenge can never pass.
+
+   ```powershell
+   kubectl -n agentgateway-system get gateway public-gateway -o yaml
+   ```
+
+3. **Certificate.** It must become ready, and still be ready after `stop.ps1` and `start.ps1`. `challenges` shows what blocks it:
+
+   ```powershell
+   kubectl get certificate -n agentgateway-system
+   kubectl get challenges -n agentgateway-system
+   ```
+
+4. **Public address.** `http://<subdomain>.<zone>/` answers 404 rather than timing out, and `https://<subdomain>.<zone>` opens LibreChat with a Let's Encrypt certificate.
+
+The issuer is Let's Encrypt **production**, which has rate limits: fix the cause of a failure before you try again. It issues at most 5 certificates per week for the same set of host names. Each destruction of the cluster loses the certificate, so each redeployment with `public_exposure` requests a new one. `stop.ps1` and `start.ps1` keep it.
 
 ## Operate
 
@@ -192,10 +246,22 @@ To remove everything, start the platform if it is stopped, then destroy in the r
 
 If the cluster went first, the platform state would describe resources that Terraform can no longer reach. `destroy.ps1` therefore refuses to run while that state is not empty or cannot be read.
 
+`destroy-platform.ps1` leaves some objects in the cluster: the namespaces, the volume claim of Meilisearch, the certificate Secret `public-chat-tls`, the Let's Encrypt account key `letsencrypt-account-key` and the cert-manager CRDs. They are harmless and disappear with the cluster.
+
+**If the cluster no longer exists** but the platform state is not empty, neither script can run. Only in that case, empty the platform state by hand, then run `destroy.ps1`:
+
+```powershell
+terraform -chdir=terraform/platform init "-backend-config=backend.hcl"
+terraform -chdir=terraform/platform state list
+terraform -chdir=terraform/platform state list | ForEach-Object { terraform -chdir=terraform/platform state rm $_ }
+```
+
+This deletes nothing: Terraform only forgets the objects. If the cluster still exists but does not answer, do not do this. Start it, or add your IP address to `aks_api_authorized_ip_ranges`.
+
 | Script | What it does | Parameters besides `-SubscriptionId` |
 |---|---|---|
 | `bootstrap-state.ps1` | Creates the state storage account in `rg-<prefix>-tfstate` and writes the git-ignored `backend.hcl` of both roots and `terraform/platform/state.auto.tfvars` | `-Prefix`, `-Location`, `-WhatIf` |
-| `preflight.ps1` | Checks tools, resource providers, Kubernetes version, vCPU and model quotas, chart and image registries, Cloudflare token; changes nothing | `-Prefix`, `-Location`, `-AiLocation` |
+| `preflight.ps1` | Checks tools, resource providers, Kubernetes version, vCPU and model quotas, Cloudflare token, and that this workstation reaches the chart and image registries; changes nothing | `-Prefix`, `-Location`, `-AiLocation` |
 | `deploy.ps1` | Plans and applies the Azure foundation; refuses to destroy or replace anything without `-AllowDestroy` | `-Prefix`, `-AllowDestroy`, `-WhatIf` |
 | `deploy-platform.ps1` | Plans and applies the cluster platform; same rule for `-AllowDestroy`, and refuses any change to an Azure resource | `-Prefix`, `-AllowDestroy`, `-WhatIf` |
 | `Test-Platform.ps1` | Checks the internal gateway through a port-forward; changes nothing | `-Prefix` |
@@ -205,6 +271,8 @@ If the cluster went first, the platform state would describe resources that Terr
 | `destroy.ps1` | Refuses while the cluster platform is deployed; shows the destroy plan and asks you to type the resource group name; keeps the state group | `-Prefix`, `-WhatIf` |
 
 `-SubscriptionId` is mandatory and must match the current `az` subscription. `-Prefix` defaults to `agtevt`: pass it if you changed `name_prefix`. The three platform scripts read the target cluster from the Azure state, refuse a `-Prefix` that does not match it, and stop if the cluster is not running. `bootstrap-state.ps1` and `preflight.ps1` also take `-Location` (default `francecentral`), and `preflight.ps1` takes `-AiLocation` (default `swedencentral`): pass them if you changed `location` or `ai_location`, which `preflight.ps1` does not read from `terraform.tfvars`. `destroy.ps1` needs the cluster and the database to be running. Whether `deploy.ps1` plans cleanly while AKS or PostgreSQL is stopped is unverified: if the plan fails on refresh, run `scripts/start.ps1` first.
+
+The registry check of `preflight.ps1` only warns. It runs from the workstation, while the cluster pulls the images itself: it detects a registry that is down or blocked on your network, nothing more.
 
 ## Costs
 
@@ -239,8 +307,23 @@ Alerts are e-mails at 50 % and 80 % of actual spend and 100 % of forecast. **It 
 - **No custom message when a model has no backend.** Callers get HTTP 503 with the text `no backends available`.
 - **`model_prices` goes by the name the provider returns first**, then by the name sent to it, which is the Foundry deployment name. To override a model that the built-in catalog already prices, add the name Azure returns too.
 - **A change to a local chart needs a version bump**, both in its `Chart.yaml` and in the matching `helm_release` of `terraform/platform/`. Without it, Terraform sees nothing to change.
-- **A successful apply does not prove that the custom resources work.** Helm does not check them: a refused model or SecretStore does not fail its release. Run `kubectl get agentgatewaymodels,externalsecrets -A`. If the LibreChat Secrets are missing, the `librechat` release fails after ten minutes, because its pods wait for them.
-- **Do not rotate the generated secrets without resetting the MongoDB volume.** Raising `secret_version` (see [SECURITY.md](SECURITY.md#regenerating-secrets)) also regenerates `librechat-mongodb-root-password`. MongoDB keeps the old password in its volume, so LibreChat can no longer connect. Resetting the volume deletes the LibreChat accounts and conversations. To keep them, put the previous version of that secret back in Key Vault, wait for the sync, then restart LibreChat.
+- **A successful apply does not prove that the custom resources work.** Helm does not check them: a refused model, policy or SecretStore does not fail its release. Run the commands of [Check after the deployment](#check-after-the-deployment). If the LibreChat Secrets are missing, the `librechat` release fails after ten minutes, because its pods wait for them.
+- **Do not rotate the generated secrets without resetting the MongoDB volume.** Raising `secret_version` (see [SECURITY.md](SECURITY.md#regenerating-secrets)) also regenerates `librechat-mongodb-root-password`. MongoDB keeps the old password in its volume, so LibreChat can no longer connect. See [After a rotation](#after-a-rotation) if it is already done.
+- **Plain HTTP is not redirected.** Port 80 of the public gateway answers 404, except for the Let's Encrypt challenge.
+
+### After a rotation
+
+To keep the LibreChat accounts and conversations, put the previous version of `librechat-mongodb-root-password` back in Key Vault. Then make External Secrets read the vault now rather than within the hour, check that `LAST SYNC` is recent, and restart LibreChat and Meilisearch, whose key has changed too:
+
+```powershell
+kubectl -n librechat annotate externalsecret --all "force-sync=$(Get-Date -UFormat %s)" --overwrite
+kubectl -n librechat get externalsecret
+kubectl -n librechat rollout restart deployment/librechat statefulset/librechat-meilisearch
+```
+
+The name of the Meilisearch StatefulSet comes from a subchart: confirm it with `kubectl -n librechat get statefulsets`.
+
+To start again with an empty database instead, run `destroy-platform.ps1`, check with `kubectl -n librechat get pvc` that the MongoDB claim is gone, delete it if it is not, then run `deploy-platform.ps1`. **This deletes the LibreChat accounts and conversations.**
 
 ## Not verified on a real cluster
 
@@ -248,11 +331,11 @@ Nothing of the cluster platform has run on a cluster. Check these points at the 
 
 - Real calls to Foundry, and the Let's Encrypt HTTP-01 challenge, through agentgateway 1.8.1. Both have worked only in an earlier demo, with version 1.5.
 - The client URL ending in `/v1`, behind a route whose backend is all the models.
-- Download of the charts from `quay.io` and `ghcr.io` at the pinned versions.
+- Download of the charts from `quay.io` and `ghcr.io` at the pinned versions, and of the agentgateway images from `cr.agentgateway.dev`.
 - Entra ID sign-in to LibreChat, the gateway accepting the user's token, and the model list fetched for each user.
 - External Secrets reading Key Vault.
 - The static public IP attached to the public gateway.
-- The token `Test-Platform.ps1` requests with `az account get-access-token`. The Azure foundation pre-authorizes the Azure CLI on the gateway API application, but this has not been tried. If Entra ID answers with a consent error, the three checks that need a token report `NON`.
+- The token `Test-Platform.ps1` requests with `az account get-access-token`. The Azure foundation pre-authorizes the Azure CLI on the gateway API application, but this has not been tried. If no token is issued, the checks that need one report `NON` and the script shows the `az` error. Likely causes: the signed-in account is not assigned to that application (see `authorized_principal_object_ids`), or `az` is signed in as a service principal or to another tenant.
 - The scripts on Windows. CI runs their tests on Linux, with simulated tools.
 
 ## Pinned versions

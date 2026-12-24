@@ -20,7 +20,7 @@ The `charts` job of [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) ru
 1. `helm lint` and `helm unittest` (helm-unittest plugin, tests in `tests/`);
 2. `helm template` piped to kubeconform, with the default values, then with each `ci/*.yaml` of the chart, which turns optional parts on.
 
-To run the first two locally:
+To run `helm lint` and `helm unittest` locally:
 
 ```sh
 helm lint charts/gateway

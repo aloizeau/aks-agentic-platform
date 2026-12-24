@@ -58,6 +58,14 @@ terraform -chdir=terraform apply -replace='module.identity.azuread_application_p
 
 The new value is written to Key Vault by the same apply. Review the plan before confirming: it includes any other pending change.
 
+**The apply deletes the old secret, so sign-in to LibreChat fails until the new one reaches it.** External Secrets reads Key Vault every hour, and nothing restarts LibreChat, which reads the secret only when it starts. Force the sync, check that `LAST SYNC` is recent, then restart LibreChat:
+
+```powershell
+kubectl -n librechat annotate externalsecret librechat-credentials-env "force-sync=$(Get-Date -UFormat %s)" --overwrite
+kubectl -n librechat get externalsecret librechat-credentials-env
+kubectl -n librechat rollout restart deployment/librechat
+```
+
 ### PostgreSQL password logins
 
 The server has an Entra ID administrator, but password authentication stays enabled because kagent and Substrate do not support Entra ID authentication (nor does agentregistry). The server is reachable only through the virtual network.
