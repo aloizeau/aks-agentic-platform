@@ -1,0 +1,8 @@
+# Fake values: the kagent UI published on the public gateway.
+keyVaultUrl: https://kv-example.vault.azure.net/
+uis:
+  kagent:
+    host: kagent.example.org
+    cookieSecretName: oauth2-cookie-kagent
+    listener: https-kagent
+    service: oauth2-proxy-kagent

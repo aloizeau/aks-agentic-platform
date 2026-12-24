@@ -10,6 +10,7 @@ The manifests that `terraform/platform` installs. Terraform sets the values; the
 | `kagent-bootstrap` | What the kagent CLI does outside Helm: a Job that creates the certificate authorities and signing key of Agent Substrate, a Job that creates the PostgreSQL roles, the ExternalSecrets that build the connection strings, and the NetworkPolicies that say who may reach the kagent controller, UI and tools. It installs into `kagent`, `ate-system`, `podcertificate-controller-system` and `agentgateway-system`, which must exist |
 | `agents` | The agents published with kagent, one `ModelConfig` and one `Agent` each, calling the internal gateway with a token that Agent Substrate signs, and the `Harness` that runs them |
 | `librechat-support` | What the official LibreChat chart needs next to it: the ServiceAccount and SecretStore that read Key Vault, the three ExternalSecrets that fill its Secrets (application, Meilisearch, MongoDB) and, with `chatHost`, the route on `public-gateway` |
+| `portal` | What oauth2-proxy needs in front of the admin UIs: the ServiceAccount it runs under, which also reads Key Vault, and per entry of `uis` a Secret (cookie secret and client ID, no client secret) and a route on `public-gateway` |
 
 ## Change a chart
 

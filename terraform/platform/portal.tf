@@ -1,0 +1,123 @@
+# Sign-in with Entra ID in front of the kagent UI, which has none of its own:
+# public gateway, oauth2-proxy, kagent-ui. Only when kagent has a public host:
+# without one, phase 1 creates no portal application and portal_client_id is null.
+locals {
+  portal_enabled = var.kagent_enabled && local.kagent_host != null
+}
+
+resource "kubernetes_namespace_v1" "portal" {
+  count = local.portal_enabled ? 1 : 0
+
+  metadata {
+    name = local.portal_namespace
+    # The public Gateway takes routes from labelled namespaces only.
+    labels = { "agentic.io/public" = "true" }
+  }
+}
+
+# The ServiceAccount, the Secret and the route of each oauth2-proxy.
+resource "helm_release" "portal" {
+  count = local.portal_enabled ? 1 : 0
+
+  name      = "portal"
+  namespace = local.portal_namespace
+  chart     = "${path.module}/../../charts/portal"
+  version   = "0.1.0"
+
+  values = [yamlencode({
+    keyVaultUrl = local.azure.key_vault_uri
+    tenantId    = local.azure.tenant_id
+    # The managed identity reads Key Vault, the application signs users in.
+    identityClientId    = local.azure.workload_identities["portal"].client_id
+    applicationClientId = local.azure.portal_client_id
+    uis = {
+      kagent = {
+        host             = local.kagent_host
+        cookieSecretName = "oauth2-cookie-kagent"
+        listener         = "https-kagent"
+        service          = "oauth2-proxy-kagent"
+      }
+    }
+  })]
+
+  wait   = true
+  atomic = true
+
+  depends_on = [
+    helm_release.external_secrets,
+    helm_release.gateway,
+    kubernetes_namespace_v1.portal,
+  ]
+}
+
+resource "helm_release" "oauth2_proxy_kagent" {
+  count = local.portal_enabled ? 1 : 0
+
+  # Also the name of the Service, which the route of the portal chart targets.
+  name       = "oauth2-proxy-kagent"
+  namespace  = local.portal_namespace
+  repository = "https://oauth2-proxy.github.io/manifests"
+  chart      = "oauth2-proxy"
+  version    = "10.7.4"
+
+  values = [yamlencode({
+    config = {
+      existingSecret     = "oauth2-proxy-kagent"
+      requiredSecretKeys = ["client-id", "cookie-secret"]
+      # No configuration file: the chart would write its own email_domains and
+      # upstreams there. The flags below are the whole configuration.
+      forceLegacyConfig = false
+    }
+
+    # Created by the portal chart. The label makes the workload identity webhook
+    # project the token oauth2-proxy presents instead of a client secret.
+    serviceAccount = { enabled = false, name = "oauth2-proxy" }
+    podLabels      = { "azure.workload.identity/use" = "true" }
+
+    extraArgs = {
+      provider                        = "entra-id"
+      "entra-id-federated-token-auth" = true
+      "oidc-issuer-url"               = "https://login.microsoftonline.com/${local.azure.tenant_id}/v2.0"
+      "redirect-url"                  = "https://${local.kagent_host}/oauth2/callback"
+      scope                           = "openid profile email"
+      "code-challenge-method"         = "S256"
+      "skip-provider-button"          = true
+
+      # Entra ID decides who may sign in: the application requires an assignment.
+      "email-domain" = "*"
+      # oauth2-proxy refuses a user without an e-mail, and Entra ID gives that
+      # claim only to accounts that have one. This one is always there.
+      "oidc-email-claim" = "preferred_username"
+
+      upstream = "http://kagent-ui.${local.kagent_namespace}.svc.cluster.local:8080"
+      # The ID token, from which the kagent controller reads the user.
+      "pass-authorization-header" = true
+      # The UI expects 401 from its API, not a redirect to the sign-in page.
+      "api-route" = "^/(api|a2a|mcp)"
+
+      # Forwarded headers count only from pods: the public gateway is one.
+      "reverse-proxy"    = true
+      "trusted-proxy-ip" = data.azurerm_kubernetes_cluster.this.network_profile[0].pod_cidr
+
+      # Shorter than the ID token, about an hour, which kagent refuses once
+      # expired. No refresh token: the user signs in again, silently.
+      "cookie-expire"   = "55m"
+      "cookie-secure"   = true
+      "cookie-samesite" = "lax"
+    }
+
+    resources = { requests = { cpu = "10m", memory = "64Mi" } }
+  })]
+
+  # Helm does not wait for an ExternalSecret: the pod waits for its Secret, then
+  # starts. If a first install times out, look at the ExternalSecret first
+  # (kubectl get externalsecret -n portal).
+  wait    = true
+  atomic  = true
+  timeout = 600
+
+  depends_on = [
+    helm_release.portal,
+    helm_release.kagent,
+  ]
+}

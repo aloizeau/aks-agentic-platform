@@ -1,0 +1,8 @@
+apiVersion: v2
+name: portal
+description: What oauth2-proxy needs in front of the admin UIs, its ServiceAccount, its Secrets read from Key Vault and one route per UI on the public gateway.
+type: application
+# Bump it with every template change: Terraform compares the version and the
+# values, not the templates. portal.tf pins the same.
+version: 0.1.0
+appVersion: "7.15.6"

@@ -1,0 +1,18 @@
+# terraform/platform/portal.tf sets every value. The placeholders below only let
+# "helm lint" and "helm template" run on the chart alone.
+
+keyVaultUrl: https://placeholder.vault.azure.net/
+tenantId: 00000000-0000-0000-0000-000000000000
+
+# Two identities, not to be mixed up. The managed identity reads the cookie
+# secrets in Key Vault. The Entra application is the one users sign in to.
+identityClientId: 00000000-0000-0000-0000-000000000000
+applicationClientId: 00000000-0000-0000-0000-000000000000
+
+# Published UIs, by name, each behind its own oauth2-proxy release:
+#   kagent:
+#     host: kagent.example.org                # public host name
+#     cookieSecretName: oauth2-cookie-kagent  # secret in Key Vault
+#     listener: https-kagent                  # listener of public-gateway
+#     service: oauth2-proxy-kagent            # Service of its oauth2-proxy
+uis: {}

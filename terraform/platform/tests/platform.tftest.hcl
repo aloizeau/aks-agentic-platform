@@ -36,10 +36,12 @@ override_data {
         kagent         = { client_id = "11111111-0000-0000-0000-000000000004", principal_id = "11111111-0000-0000-0000-000000000104", name = "id-agtevt-kagent", namespace = "kagent", service_account = "keyvault-reader" }
         substrate      = { client_id = "11111111-0000-0000-0000-000000000005", principal_id = "11111111-0000-0000-0000-000000000105", name = "id-agtevt-substrate", namespace = "ate-system", service_account = "keyvault-reader" }
         db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", principal_id = "11111111-0000-0000-0000-000000000106", name = "id-agtevt-db-prep", namespace = "kagent", service_account = "db-prep" }
+        portal         = { client_id = "11111111-0000-0000-0000-000000000007", principal_id = "11111111-0000-0000-0000-000000000107", name = "id-agtevt-portal", namespace = "portal", service_account = "oauth2-proxy" }
       }
       gateway_api_audience = "33333333-0000-0000-0000-000000000001"
       gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
       librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+      portal_client_id     = null
     }
   }
 }
@@ -49,6 +51,7 @@ override_data {
   override_during = plan
   values = {
     oidc_issuer_url = "https://francecentral.oic.prod-aks.azure.com/tenant/cluster/"
+    network_profile = [{ pod_cidr = "10.244.0.0/16" }]
     kube_admin_config = [{
       host                   = "https://aks-agtevt.example.invalid:443"
       client_certificate     = "Y2VydA=="
@@ -421,6 +424,10 @@ run "nothing_public_when_the_state_has_no_public_outputs" {
       yamldecode(helm_release.gateway.values[0]).public.acmeEmail == ""
     )
     error_message = "Missing public outputs must give empty strings, which the chart accepts when disabled."
+  }
+  assert {
+    condition     = length(helm_release.portal) == 0 && length(helm_release.oauth2_proxy_kagent) == 0
+    error_message = "A missing portal_client_id must not fail: there is no portal then."
   }
 }
 
@@ -1029,6 +1036,7 @@ run "kagent_host_follows_public_hosts" {
         gateway_api_audience = "33333333-0000-0000-0000-000000000001"
         gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
         librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
         public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
@@ -1043,6 +1051,7 @@ run "kagent_host_follows_public_hosts" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -1382,6 +1391,7 @@ run "gateway_values_are_those_of_plan_2_when_disabled" {
         gateway_api_audience = "33333333-0000-0000-0000-000000000001"
         gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
         librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
         public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
@@ -1396,6 +1406,7 @@ run "gateway_values_are_those_of_plan_2_when_disabled" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -1444,6 +1455,7 @@ run "kagent_host_reaches_the_gateway_only_when_public" {
         gateway_api_audience = "33333333-0000-0000-0000-000000000001"
         gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
         librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
         public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
@@ -1458,6 +1470,7 @@ run "kagent_host_reaches_the_gateway_only_when_public" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -1801,4 +1814,426 @@ run "limits_are_bounded_on_the_other_side" {
   }
 
   expect_failures = [var.agent_token_limit_per_hour, var.mcp_request_limit_per_user_per_minute]
+}
+
+run "no_portal_without_a_public_host" {
+  command = plan
+
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.portal) == 0 &&
+      length(helm_release.portal) == 0 &&
+      length(helm_release.oauth2_proxy_kagent) == 0
+    )
+    error_message = "Without a public host nothing of portal.tf may exist."
+  }
+}
+
+run "no_portal_when_kagent_is_disabled" {
+  command = plan
+
+  variables {
+    kagent_enabled = false
+  }
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.portal) == 0 &&
+      length(helm_release.portal) == 0 &&
+      length(helm_release.oauth2_proxy_kagent) == 0
+    )
+    error_message = "With kagent_enabled = false nothing of portal.tf may exist, public hosts or not."
+  }
+}
+
+# A plan does not show depends_on: the last assert reads it in portal.tf.
+run "portal_release" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.portal) == 1 &&
+      kubernetes_namespace_v1.portal[0].metadata[0].name == "portal" &&
+      kubernetes_namespace_v1.portal[0].metadata[0].labels == tomap({ "agentic.io/public" = "true" })
+    )
+    error_message = "The portal namespace must be allowed to attach its routes to the public Gateway."
+  }
+
+  assert {
+    condition = (
+      helm_release.portal[0].name == "portal" &&
+      helm_release.portal[0].namespace == "portal" &&
+      helm_release.portal[0].repository == null &&
+      endswith(helm_release.portal[0].chart, "/charts/portal") &&
+      helm_release.portal[0].version == yamldecode(file("${helm_release.portal[0].chart}/Chart.yaml")).version &&
+      helm_release.portal[0].wait == true &&
+      helm_release.portal[0].atomic == true
+    )
+    error_message = "portal must install the local chart, at its version, in portal."
+  }
+
+  assert {
+    condition = (
+      jsonencode(yamldecode(helm_release.portal[0].values[0])) == jsonencode({
+        keyVaultUrl         = "https://kv-agtevt.vault.azure.net/"
+        tenantId            = "00000000-0000-0000-0000-000000000000"
+        identityClientId    = "11111111-0000-0000-0000-000000000007"
+        applicationClientId = "33333333-0000-0000-0000-000000000003"
+        uis = {
+          kagent = {
+            host             = "kagent.example.org"
+            cookieSecretName = "oauth2-cookie-kagent"
+            listener         = "https-kagent"
+            service          = "oauth2-proxy-kagent"
+          }
+        }
+      })
+    )
+    error_message = "The managed identity reads Key Vault, the portal application signs users in: the two IDs must not be swapped."
+  }
+
+  assert {
+    condition = (
+      length(helm_release.portal) == 1 &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"portal\" {", file("portal.tf"))[1])[0], "helm_release.external_secrets,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"portal\" {", file("portal.tf"))[1])[0], "helm_release.gateway,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy_kagent\" {", file("portal.tf"))[1])[0], "helm_release.portal,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy_kagent\" {", file("portal.tf"))[1])[0], "helm_release.kagent,")
+    )
+    error_message = "portal follows External Secrets and gateway; oauth2-proxy follows portal and kagent."
+  }
+}
+
+run "oauth2_proxy_is_pinned" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      helm_release.oauth2_proxy_kagent[0].name == "oauth2-proxy-kagent" &&
+      helm_release.oauth2_proxy_kagent[0].namespace == "portal" &&
+      helm_release.oauth2_proxy_kagent[0].repository == "https://oauth2-proxy.github.io/manifests" &&
+      helm_release.oauth2_proxy_kagent[0].chart == "oauth2-proxy" &&
+      helm_release.oauth2_proxy_kagent[0].version == "10.7.4" &&
+      helm_release.oauth2_proxy_kagent[0].wait == true &&
+      helm_release.oauth2_proxy_kagent[0].atomic == true
+    )
+    error_message = "oauth2-proxy must be chart 10.7.4. The chart names its Service after the release: the route expects oauth2-proxy-kagent."
+  }
+}
+
+run "oauth2_proxy_uses_federated_auth_and_no_secret" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["provider"] == "entra-id" &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["entra-id-federated-token-auth"] == true &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["oidc-issuer-url"] == "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0" &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).podLabels == { "azure.workload.identity/use" = "true" }
+    )
+    error_message = "oauth2-proxy must sign in with the token the workload identity webhook projects."
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).serviceAccount == { enabled = false, name = "oauth2-proxy" } &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).config.existingSecret == "oauth2-proxy-kagent" &&
+      jsonencode(yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).config.requiredSecretKeys) == jsonencode(["client-id", "cookie-secret"])
+    )
+    error_message = "The ServiceAccount and the Secret come from the portal chart, without a client secret."
+  }
+
+  assert {
+    condition = (
+      !strcontains(helm_release.oauth2_proxy_kagent[0].values[0], "client-secret") &&
+      !strcontains(helm_release.oauth2_proxy_kagent[0].values[0], "clientSecret")
+    )
+    error_message = "No client secret anywhere in the values."
+  }
+}
+
+run "oauth2_proxy_passes_the_id_token" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["pass-authorization-header"] == true &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["scope"] == "openid profile email" &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["api-route"] == "^/(api|a2a|mcp)"
+    )
+    error_message = "kagent reads the user from the ID token, and the UI expects 401 on its API, not a redirect."
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["upstream"] == "http://kagent-ui.kagent.svc.cluster.local:8080" &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["email-domain"] == "*" &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).config.forceLegacyConfig == false
+    )
+    error_message = "The flags are the only configuration: the chart must not write a file with its own upstreams."
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["reverse-proxy"] == true &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["trusted-proxy-ip"] == "10.244.0.0/16"
+    )
+    error_message = "Forwarded headers count only from pods, where the public gateway runs."
+  }
+}
+
+run "cookie_lives_55_minutes" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["cookie-expire"] == "55m" &&
+      !contains(keys(yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs), "cookie-refresh") &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["cookie-secure"] == true &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["cookie-samesite"] == "lax"
+    )
+    error_message = "The session must end before the ID token it carries, about an hour. There is no refresh token."
+  }
+}
+
+run "redirect_url_is_the_kagent_host" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["redirect-url"] == "https://kagent.example.org/oauth2/callback"
+    )
+    error_message = "The redirect URL must be the one phase 1 registers on the portal application."
+  }
 }

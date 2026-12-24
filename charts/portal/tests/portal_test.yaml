@@ -1,0 +1,242 @@
+suite: Portal
+release:
+  name: portal
+  namespace: portal
+set:
+  keyVaultUrl: https://kv-test.vault.azure.net/
+  tenantId: aaaaaaaa-0000-0000-0000-000000000001
+  identityClientId: bbbbbbbb-0000-0000-0000-000000000002
+  applicationClientId: cccccccc-0000-0000-0000-000000000003
+  uis:
+    kagent:
+      host: kagent.example.org
+      cookieSecretName: oauth2-cookie-kagent
+      listener: https-kagent
+      service: oauth2-proxy-kagent
+tests:
+  # Phase 1 trusts this name and namespace twice: for the managed identity, whose
+  # client ID is here, and for the Entra application, which must not be here.
+  - it: service_account_carries_the_managed_identity
+    template: serviceaccount.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ServiceAccount
+      - equal:
+          path: metadata
+          value:
+            name: oauth2-proxy
+            namespace: portal
+            annotations:
+              azure.workload.identity/client-id: bbbbbbbb-0000-0000-0000-000000000002
+
+  - it: reads Key Vault with that ServiceAccount, tenant on the store
+    template: secretstore.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: SecretStore
+      - isAPIVersion:
+          of: external-secrets.io/v1
+      - equal:
+          path: metadata
+          value:
+            name: key-vault
+            namespace: portal
+      - equal:
+          path: spec
+          value:
+            provider:
+              azurekv:
+                authType: WorkloadIdentity
+                vaultUrl: https://kv-test.vault.azure.net/
+                tenantId: aaaaaaaa-0000-0000-0000-000000000001
+                serviceAccountRef:
+                  name: oauth2-proxy
+
+  - it: secret_has_cookie_and_client_id_only
+    template: externalsecret.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ExternalSecret
+      - isAPIVersion:
+          of: external-secrets.io/v1
+      - equal:
+          path: metadata
+          value:
+            name: oauth2-proxy-kagent
+            namespace: portal
+      # The whole spec: any other key, client-secret first, fails here.
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef:
+              kind: SecretStore
+              name: key-vault
+            target:
+              name: oauth2-proxy-kagent
+              creationPolicy: Owner
+              template:
+                engineVersion: v2
+                data:
+                  client-id: cccccccc-0000-0000-0000-000000000003
+                  cookie-secret: "{{ .cookieSecret }}"
+            data:
+              - secretKey: cookieSecret
+                remoteRef:
+                  key: oauth2-cookie-kagent
+
+  - it: route_targets_the_listener_of_its_ui
+    template: httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: HTTPRoute
+      - isAPIVersion:
+          of: gateway.networking.k8s.io/v1
+      - equal:
+          path: metadata
+          value:
+            name: kagent
+            namespace: portal
+      - equal:
+          path: spec.parentRefs
+          value:
+            - group: gateway.networking.k8s.io
+              kind: Gateway
+              name: public-gateway
+              namespace: agentgateway-system
+              sectionName: https-kagent
+      - equal:
+          path: spec.hostnames
+          value:
+            - kagent.example.org
+      - lengthEqual:
+          path: spec.rules
+          count: 1
+      - equal:
+          path: spec.rules[0].matches
+          value:
+            - path:
+                type: PathPrefix
+                value: /
+      - equal:
+          path: spec.rules[0].backendRefs
+          value:
+            - name: oauth2-proxy-kagent
+              port: 80
+
+  - it: route_forces_https_forwarding
+    template: httproute.yaml
+    asserts:
+      - equal:
+          path: spec.rules[0].filters
+          value:
+            - type: RequestHeaderModifier
+              requestHeaderModifier:
+                set:
+                  - name: X-Forwarded-Proto
+                    value: https
+
+  - it: gives each UI its own Secret and route
+    set:
+      uis:
+        grafana:
+          host: grafana.example.org
+          cookieSecretName: oauth2-cookie-grafana
+          listener: https-grafana
+          service: oauth2-proxy-grafana
+    asserts:
+      - hasDocuments:
+          count: 2
+        template: externalsecret.yaml
+      - hasDocuments:
+          count: 2
+        template: httproute.yaml
+      - equal:
+          path: metadata.name
+          value: oauth2-proxy-grafana
+        documentIndex: 0
+        template: externalsecret.yaml
+      - equal:
+          path: spec.data[0].remoteRef.key
+          value: oauth2-cookie-grafana
+        documentIndex: 0
+        template: externalsecret.yaml
+      - equal:
+          path: spec.parentRefs[0].sectionName
+          value: https-grafana
+        documentIndex: 0
+        template: httproute.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: oauth2-proxy-grafana
+        documentIndex: 0
+        template: httproute.yaml
+      - equal:
+          path: spec.parentRefs[0].sectionName
+          value: https-kagent
+        documentIndex: 1
+        template: httproute.yaml
+
+  - it: refuses values that are not a vault URL or a GUID
+    template: secretstore.yaml
+    set:
+      keyVaultUrl: kv-test
+      tenantId: ""
+      identityClientId: ""
+      applicationClientId: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/keyVaultUrl'"
+      - failedTemplate:
+          errorPattern: "at '/tenantId'"
+      - failedTemplate:
+          errorPattern: "at '/identityClientId'"
+      - failedTemplate:
+          errorPattern: "at '/applicationClientId'"
+
+  - it: refuses a URL as the host of a UI
+    template: httproute.yaml
+    set:
+      uis.kagent.host: https://kagent.example.org
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/uis/kagent/host'"
+
+  # Without a listener the route would also serve the UI in clear text on port 80.
+  - it: refuses a UI without its listener
+    template: httproute.yaml
+    set:
+      uis.kagent.listener: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/uis/kagent/listener'"
+
+  - it: refuses an unknown value
+    template: secretstore.yaml
+    set:
+      clientSecret: x
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'clientSecret' not allowed"
+---
+suite: Portal without a UI
+release:
+  name: portal
+  namespace: portal
+tests:
+  - it: publishes nothing
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: externalsecret.yaml
+      - hasDocuments:
+          count: 0
+        template: httproute.yaml
