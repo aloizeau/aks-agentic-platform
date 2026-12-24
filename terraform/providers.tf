@@ -27,5 +27,5 @@ provider "azurerm" {
 # from a file.
 provider "cloudflare" {}
 
-# The Kubernetes and Helm providers are configured in plan 2, once the cluster
-# exists.
+# The Kubernetes and Helm providers belong to terraform/platform, which has its
+# own state.

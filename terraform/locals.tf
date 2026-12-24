@@ -55,6 +55,8 @@ locals {
     librechat-jwt-refresh-secret = {}
     librechat-meili-key          = {}
     librechat-session-secret     = {}
+
+    librechat-mongodb-root-password = {}
   }
 
   # Workload identity => the secrets it reads.
@@ -74,7 +76,7 @@ locals {
         "librechat-creds-key", "librechat-creds-iv",
         "librechat-jwt-secret", "librechat-jwt-refresh-secret",
         "librechat-meili-key", "librechat-session-secret",
-        "librechat-oidc-client-secret",
+        "librechat-oidc-client-secret", "librechat-mongodb-root-password",
       ]
       gateway = ["scaleway-api-key"]
       } : workload => {

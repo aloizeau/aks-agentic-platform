@@ -509,12 +509,39 @@ model_deployments = {
     Context 'bootstrap-state.ps1' {
         BeforeAll { $script:bootstrap = Join-Path $scripts 'bootstrap-state.ps1' }
 
-        AfterEach { Remove-Item -Path (Join-Path $terraformDir 'backend.hcl') -ErrorAction Ignore }
+        AfterEach {
+            Remove-Item -Path (Join-Path $terraformDir 'backend.hcl') -ErrorAction Ignore
+            Remove-Item -Path (Join-Path $terraformDir 'platform') -Recurse -ErrorAction Ignore
+        }
 
         It 'creates nothing under -WhatIf' {
             & $bootstrap -SubscriptionId $subscription -WhatIf
             $fake.calls -match ' (create|update) ' | Should -BeNullOrEmpty
             Join-Path $terraformDir 'backend.hcl' | Should -Not -Exist
+            Join-Path $terraformDir 'platform' | Should -Not -Exist
+        }
+
+        It 'writes the backend and the state location of the platform root, with its own state key' {
+            & $bootstrap -SubscriptionId $subscription -Confirm:$false
+
+            $platform = Join-Path $terraformDir 'platform'
+            $root = Get-Content -Raw (Join-Path $terraformDir 'backend.hcl')
+            $backend = Get-Content -Raw (Join-Path $platform 'backend.hcl')
+            $variables = Get-Content -Raw (Join-Path $platform 'state.auto.tfvars')
+
+            $account = [regex]::Match($root, 'stagtevttf[0-9a-f]{8}').Value
+            $account | Should -Not -BeNullOrEmpty
+            $root | Should -Match 'key\s+= "agentic-platform\.tfstate"'
+            $backend | Should -Match 'resource_group_name\s+= "rg-agtevt-tfstate"'
+            $backend | Should -Match "storage_account_name = `"$account`""
+            $backend | Should -Match 'container_name\s+= "tfstate"'
+            $backend | Should -Match 'key\s+= "agentic-platform-cluster\.tfstate"'
+            $backend | Should -Match 'use_azuread_auth\s+= true'
+            $variables | Should -Match 'state_resource_group\s+= "rg-agtevt-tfstate"'
+            $variables | Should -Match "state_storage_account = `"$account`""
+            $variables | Should -Match 'state_container\s+= "tfstate"'
+            $backend | Should -Not -Match $subscription
+            $variables | Should -Not -Match $subscription
         }
 
         It 'creates a keyless versioned state account and writes backend.hcl without ids' {

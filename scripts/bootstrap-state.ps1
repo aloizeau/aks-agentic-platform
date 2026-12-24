@@ -2,12 +2,14 @@
 
 <#
 .SYNOPSIS
-Creates, once, the storage account of the Terraform state and writes terraform/backend.hcl.
+Creates, once, the storage account of the Terraform state and writes the backend files.
 
 .DESCRIPTION
 The account accepts Microsoft Entra ID only (shared keys disabled), keeps versions
 and deleted data for 7 days, and lives in rg-<Prefix>-tfstate, which destroy.ps1
 never touches. Run by a person with Owner on the subscription. Safe to run again.
+Writes terraform/backend.hcl, then, for the platform root which has its own
+state in the same account, terraform/platform/backend.hcl and state.auto.tfvars.
 
 .EXAMPLE
 ./scripts/bootstrap-state.ps1 -SubscriptionId <id> -WhatIf
@@ -41,7 +43,7 @@ Assert-ResourceGroupOwned $resourceGroup $Prefix
 $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($account.Id.ToLowerInvariant()))
 $storageAccount = "st${Prefix}tf" + [Convert]::ToHexString($hash).Substring(0, 8).ToLowerInvariant()
 
-if (-not $PSCmdlet.ShouldProcess("abonnement $($account.Name)", "Créer $resourceGroup, le compte de stockage $storageAccount et écrire backend.hcl")) {
+if (-not $PSCmdlet.ShouldProcess("abonnement $($account.Name)", "Créer $resourceGroup, le compte de stockage $storageAccount et écrire les fichiers backend.hcl")) {
     return
 }
 
@@ -83,12 +85,26 @@ for ($attempt = 1; ; $attempt++) {
     }
 }
 
-$backend = Join-Path $PSScriptRoot '..' 'terraform' 'backend.hcl'
-Set-Content -Path $backend -Value @(
-    "resource_group_name  = `"$resourceGroup`""
-    "storage_account_name = `"$storageAccount`""
-    'container_name       = "tfstate"'
-    'key                  = "agentic-platform.tfstate"'
-    'use_azuread_auth     = true'
+$terraform = Join-Path $PSScriptRoot '..' 'terraform'
+$platform = Join-Path $terraform 'platform'
+$null = New-Item -ItemType Directory -Path $platform -Force
+
+# One storage account, one state key per root.
+foreach ($root in @(
+        @{ Directory = $terraform; Key = 'agentic-platform.tfstate' }
+        @{ Directory = $platform; Key = 'agentic-platform-cluster.tfstate' })) {
+    Set-Content -Path (Join-Path $root.Directory 'backend.hcl') -Value @(
+        "resource_group_name  = `"$resourceGroup`""
+        "storage_account_name = `"$storageAccount`""
+        'container_name       = "tfstate"'
+        "key                  = `"$($root.Key)`""
+        'use_azuread_auth     = true'
+    )
+}
+# The platform root reads the phase 1 outputs from this state.
+Set-Content -Path (Join-Path $platform 'state.auto.tfvars') -Value @(
+    "state_resource_group  = `"$resourceGroup`""
+    "state_storage_account = `"$storageAccount`""
+    'state_container       = "tfstate"'
 )
-Write-Information 'terraform/backend.hcl écrit (ignoré par git).' -InformationAction Continue
+Write-Information 'terraform/backend.hcl, terraform/platform/backend.hcl et terraform/platform/state.auto.tfvars écrits (ignorés par git).' -InformationAction Continue

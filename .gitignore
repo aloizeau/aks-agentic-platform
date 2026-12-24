@@ -9,6 +9,7 @@ crash.log
 terraform/terraform.tfvars
 *.auto.tfvars
 terraform/backend.hcl
+terraform/platform/backend.hcl
 terraform/.generated/
 
 # Secrets and local files

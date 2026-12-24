@@ -1,8 +1,6 @@
 # Plan only, against mocked providers: no Azure, Entra ID nor Cloudflare access.
 # random is the real provider: it works offline, and Terraform cannot mock its
 # ephemeral resources.
-# The kubernetes and helm providers are not mocked on purpose: phase 1 must not
-# use them.
 mock_provider "azurerm" {}
 mock_provider "azuread" {}
 mock_provider "cloudflare" {}
@@ -108,21 +106,34 @@ run "defaults" {
   }
 }
 
-# Phase 1 declares no Kubernetes object at all. Plan 2 replaces this scan with an
-# assertion on the count of the platform module.
-run "phase_1_has_no_kubernetes_resource" {
+# What the platform root (terraform/platform) reads from this state.
+run "platform_root_inputs" {
   command = plan
 
-  variables {
-    deploy_platform = false
+  override_resource {
+    target          = module.identity.azuread_application.gateway_api
+    override_during = plan
+    values = {
+      id        = "/applications/aaaaaaaa-0000-0000-0000-000000000001"
+      client_id = "aaaaaaaa-0000-0000-0000-000000000002"
+    }
   }
 
   assert {
-    condition = length([
-      for f in setunion(fileset(path.root, "*.tf"), fileset(path.root, "modules/*/*.tf")) : f
-      if can(regex("(?m)^resource\\s+\"(helm_release|kubernetes_)", file("${path.root}/${f}")))
-    ]) == 0
-    error_message = "Phase 1 must not plan any helm_release or kubernetes_* resource."
+    condition     = output.node_resource_group_name == "rg-agtevt-nodes"
+    error_message = "node_resource_group_name must be the node resource group of the cluster."
+  }
+  assert {
+    condition     = output.foundry_account_name == "fdy-agtevt" && output.foundry_project_name == module.ai.foundry_project_name
+    error_message = "The outputs must expose the Foundry account and project."
+  }
+  assert {
+    condition     = output.gateway_scope == "api://aaaaaaaa-0000-0000-0000-000000000002/agents.invoke"
+    error_message = "gateway_scope must be the agents.invoke scope of the gateway API application."
+  }
+  assert {
+    condition     = output.public_ip_name == null && output.acme_email == null
+    error_message = "public_ip_name and acme_email must be null without public_exposure."
   }
 }
 
@@ -234,7 +245,7 @@ run "roles_and_secret_readers" {
       agentregistry = "pg-agentregistry"
       db-prep       = "pg-agentregistry pg-kagent-owner pg-kagent-readwrite pg-substrate-owner pg-substrate-readwrite"
       portal        = "oauth2-cookie-grafana oauth2-cookie-kagent oauth2-cookie-registry"
-      librechat     = "librechat-creds-iv librechat-creds-key librechat-jwt-refresh-secret librechat-jwt-secret librechat-meili-key librechat-oidc-client-secret librechat-session-secret"
+      librechat     = "librechat-creds-iv librechat-creds-key librechat-jwt-refresh-secret librechat-jwt-secret librechat-meili-key librechat-mongodb-root-password librechat-oidc-client-secret librechat-session-secret"
       gateway       = "scaleway-api-key"
     }
     error_message = "Unexpected Key Vault readers."
@@ -250,6 +261,7 @@ run "roles_and_secret_readers" {
       "oauth2-cookie-grafana", "oauth2-cookie-kagent", "oauth2-cookie-registry",
       "librechat-creds-key", "librechat-creds-iv", "librechat-jwt-secret", "librechat-jwt-refresh-secret",
       "librechat-meili-key", "librechat-session-secret", "librechat-oidc-client-secret",
+      "librechat-mongodb-root-password",
       "scaleway-api-key",
     ])
     error_message = "Unexpected Key Vault inventory."
@@ -261,6 +273,14 @@ run "roles_and_secret_readers" {
       && alltrue([for k, s in local.generated_secrets : s.length == 32 if startswith(k, "oauth2-cookie-")])
     )
     error_message = "LibreChat needs 64 and 32 hex characters, oauth2-proxy a 32-byte cookie secret."
+  }
+  # {}: generated, 32 characters.
+  assert {
+    condition = (
+      local.generated_secrets["librechat-mongodb-root-password"] == {}
+      && [for k, r in local.secret_readers : k if contains(r.secrets, "librechat-mongodb-root-password")] == ["librechat"]
+    )
+    error_message = "The MongoDB root password must be generated and read by LibreChat only."
   }
 }
 
@@ -296,6 +316,10 @@ run "public_exposure" {
       registry = "registry.events.example.org"
     }
     error_message = "Unexpected public host names."
+  }
+  assert {
+    condition     = output.public_ip_name == module.foundation.public_ip_name && output.public_ip_name != null && output.acme_email == "a@example.org"
+    error_message = "public_ip_name and acme_email must be set with public_exposure."
   }
   assert {
     condition     = output.public_ip_address == "203.0.113.10" && length(azurerm_role_assignment.aks_public_ip) == 1

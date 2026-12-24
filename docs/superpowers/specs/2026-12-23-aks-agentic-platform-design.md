@@ -62,8 +62,8 @@ Il remplace le dépôt de Genève (`agentic-ai-azure-and-beyond-geneve-2026`) po
 
 **Organisation Terraform**
 
-1. *Une racine, deux phases (`deploy_platform`), manifestes Solo.io dans des charts Helm locaux* — retenue. Reprend la mécanique de Genève, garde tout dans l'état Terraform, évite `kubectl apply` en `local-exec` et le problème des CRD absentes au `plan`.
-2. *Deux racines et deux états (infra, plateforme)* — écartée : plus propre pour les providers, mais deux états à opérer pour une démo.
+1. *Une racine, deux phases (`deploy_platform`)* — écartée. Elle reprenait la mécanique de Genève et gardait tout dans un seul état.
+2. *Deux racines et deux états (infra, plateforme), manifestes Solo.io dans des charts Helm locaux* — retenue, pour trois raisons. Le cluster est arrêté par défaut : avec un seul état, tout `plan`, même limité à Azure, interroge l'API Kubernetes et échoue. Avec un seul état, relancer la phase 1 sans `deploy_platform=true` détruit toute la plateforme. La documentation du provider Kubernetes déconseille de créer le cluster et ses ressources dans la même configuration. Coût : deux `apply` à enchaîner et un ordre de destruction à respecter, portés par les scripts. Les charts locaux évitent `kubectl apply` en `local-exec` et le problème des CRD absentes au `plan`.
 3. *Terraform pour Azure, Flux pour le cluster* — écartée : sort du « tout en Terraform » demandé.
 
 **Agents kagent depuis LibreChat**
