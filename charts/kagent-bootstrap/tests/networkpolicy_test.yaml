@@ -1,7 +1,9 @@
 suite: Network policies
 release:
-  name: agents
+  name: kagent-bootstrap
   namespace: kagent
+values:
+  - ./values/base.yaml
 templates:
   - networkpolicy.yaml
 tests:
@@ -30,7 +32,7 @@ tests:
               - from:
                   - namespaceSelector:
                       matchLabels:
-                        kubernetes.io/metadata.name: portal
+                        kubernetes.io/metadata.name: portal-test
                 ports:
                   - protocol: TCP
                     port: 8080
@@ -64,10 +66,10 @@ tests:
                         app.kubernetes.io/component: ui
                   - namespaceSelector:
                       matchLabels:
-                        kubernetes.io/metadata.name: agentgateway-system
+                        kubernetes.io/metadata.name: gateway-test
                     podSelector:
                       matchLabels:
-                        gateway.networking.k8s.io/gateway-name: ai-gateway
+                        gateway.networking.k8s.io/gateway-name: gw-test
                   - namespaceSelector:
                       matchLabels:
                         kubernetes.io/metadata.name: ate-system
@@ -78,10 +80,46 @@ tests:
                   - protocol: TCP
                     port: 8083
 
+  # The controller discovers the tools, the agents call them.
+  - it: tool_server_accepts_only_controller_and_egress
+    documentSelector:
+      path: metadata.name
+      value: kagent-tools
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+      - equal:
+          path: metadata.namespace
+          value: kagent
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: kagent-tools
+                app.kubernetes.io/instance: kagent
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: kagent
+                        app.kubernetes.io/instance: kagent
+                        app.kubernetes.io/component: controller
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: ate-system
+                    podSelector:
+                      matchLabels:
+                        app: atenet-egress
+                ports:
+                  - protocol: TCP
+                    port: 8084
+
   - it: leaves every other pod alone, workers included
     asserts:
       - hasDocuments:
-          count: 2
+          count: 3
 
   - it: refuses an empty caller, whose selector would match nothing
     set:

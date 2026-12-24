@@ -1097,8 +1097,13 @@ run "kagent_bootstrap_release" {
         host      = "pg-agtevt.postgres.database.azure.com"
         adminUser = "id-agtevt-db-prep"
       }
+      callers = {
+        portalNamespace  = "portal"
+        gatewayNamespace = "agentgateway-system"
+        gatewayName      = "ai-gateway"
+      }
     })
-    error_message = "The chart must get the vault, the three identities, the issuer of the cluster and the PostgreSQL server of phase 1."
+    error_message = "The chart must get the vault, the three identities, the issuer of the cluster and the PostgreSQL server of phase 1, and who may reach kagent."
   }
   # A plan does not show depends_on: read it in the body of the resource.
   assert {
@@ -1451,26 +1456,63 @@ run "kagent_is_pinned_and_in_trusted_proxy_mode" {
           }
         }
       }
-      ui             = { auth = { ssoRedirectPath = "/oauth2/start" } }
-      examples       = { enabled = false }
-      "kagent-tools" = { enabled = true, rbac = { readOnly = true } }
+      ui       = { auth = { ssoRedirectPath = "/oauth2/start" } }
+      examples = { enabled = false }
+      "kagent-tools" = {
+        enabled = true
+        tools   = { enabledTools = ["k8s"], args = ["--read-only"] }
+        rbac    = { readOnly = true, namespaces = ["kagent", "agentgateway-system", "librechat"] }
+      }
       "oauth2-proxy" = { enabled = false }
     })
     error_message = "kagent must get the values the kagent CLI sets, and nothing for its public URL without public_hosts."
   }
+  # The tools get rights in the librechat namespace, which librechat-support
+  # creates. The network policies must be there before the controller.
   assert {
-    condition     = strcontains(split("\n}\n", split("resource \"helm_release\" \"${helm_release.kagent[0].name}\" {", file("kagent.tf"))[1])[0], "depends_on = [helm_release.substrate]")
-    error_message = "kagent must be installed after substrate."
+    condition = alltrue([
+      for dependency in ["helm_release.kagent_bootstrap,", "helm_release.substrate,", "helm_release.librechat_support,"] :
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"${helm_release.kagent[0].name}\" {", file("kagent.tf"))[1])[0], dependency)
+    ])
+    error_message = "kagent must be installed after kagent-bootstrap, substrate and librechat-support."
   }
 }
 
-# Without readOnly the chart binds the tool server to a cluster administrator.
+# Two separate switches: readOnly limits the Kubernetes role, --read-only drops
+# the tools that write, a shell among them. Both, and the k8s provider only.
 run "kagent_tools_are_read_only" {
   command = plan
 
   assert {
     condition     = yamldecode(helm_release.kagent[0].values[0])["kagent-tools"].rbac.readOnly == true
-    error_message = "The Kubernetes tools must be read-only."
+    error_message = "The Kubernetes role of the tools must be read-only."
+  }
+  assert {
+    condition = (
+      jsonencode(yamldecode(helm_release.kagent[0].values[0])["kagent-tools"].tools) ==
+      jsonencode({ enabledTools = ["k8s"], args = ["--read-only"] })
+    )
+    error_message = "The tool server must offer the k8s tools only, started with --read-only."
+  }
+}
+
+# The pod and Job specs of ate-system carry the RustFS keys in clear.
+run "tools_cannot_read_the_substrate_namespace" {
+  command = plan
+
+  assert {
+    condition = (
+      jsonencode(yamldecode(helm_release.kagent[0].values[0])["kagent-tools"].rbac.namespaces) ==
+      jsonencode(["kagent", "agentgateway-system", "librechat"])
+    )
+    error_message = "The tools must read kagent, agentgateway-system and librechat, and nothing else."
+  }
+  assert {
+    condition = alltrue([
+      for namespace in yamldecode(helm_release.kagent[0].values[0])["kagent-tools"].rbac.namespaces :
+      strcontains(var.agents["cluster-observer"].system_prompt, namespace)
+    ])
+    error_message = "cluster-observer must know the namespaces it can read."
   }
 }
 
@@ -1514,15 +1556,6 @@ run "agents_use_the_published_medium_model" {
       jsonencode(yamldecode(helm_release.gateway.values[1]).agents.audiences)
     )
     error_message = "Each agent must use the audience the gateway accepts for it."
-  }
-  assert {
-    condition = yamldecode(helm_release.agents[0].values[0]).callers == {
-      portalNamespace    = "portal"
-      gatewayNamespace   = "agentgateway-system"
-      gatewayName        = "ai-gateway"
-      substrateNamespace = "ate-system"
-    }
-    error_message = "The network policies must name the portal, the internal gateway and Substrate."
   }
 }
 

@@ -4,3 +4,7 @@ clusterIssuer: https://oidc.example.org/tenant/cluster/
 postgres:
   host: pg-example.postgres.database.azure.com
   adminUser: id-example-db-prep
+callers:
+  portalNamespace: portal
+  gatewayNamespace: agentgateway-system
+  gatewayName: ai-gateway

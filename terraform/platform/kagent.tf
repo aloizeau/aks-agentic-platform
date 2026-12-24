@@ -76,14 +76,15 @@ resource "helm_release" "substrate_crds" {
 }
 
 # What the kagent CLI does outside Helm: certificate authorities, PostgreSQL
-# roles, connection Secrets. Everything of kagent and Substrate comes after it.
+# roles, connection Secrets. Also the network policies of kagent, which must
+# exist before its controller. Everything of kagent and Substrate comes after it.
 resource "helm_release" "kagent_bootstrap" {
   count = var.kagent_enabled ? 1 : 0
 
   name      = "kagent-bootstrap"
   namespace = local.kagent_namespace
   chart     = "${path.module}/../../charts/kagent-bootstrap"
-  version   = "0.1.1"
+  version   = "0.1.2"
 
   values = [yamlencode({
     keyVaultUrl = local.azure.key_vault_uri
@@ -98,6 +99,11 @@ resource "helm_release" "kagent_bootstrap" {
       host = local.azure.postgres_fqdn
       # The administrator of the server is this identity, under its name.
       adminUser = local.azure.workload_identities["db-prep"].name
+    }
+    callers = {
+      portalNamespace  = local.portal_namespace
+      gatewayNamespace = local.gateway_namespace
+      gatewayName      = local.gateway_name
     }
   })]
 
@@ -258,7 +264,7 @@ resource "helm_release" "kagent" {
     controller = { substrateClientCertificate = { enabled = true } }
     config = {
       # The controller trusts the bearer token it gets, without verifying it: the
-      # network policies of the agents chart are what protects it. oid is the
+      # network policies of kagent-bootstrap are what protects it. oid is the
       # same for one person in LibreChat and in the UI, sub is not.
       server = { auth = { mode = "trusted-proxy", userIdClaim = "oid" } }
       substrate = {
@@ -284,8 +290,18 @@ resource "helm_release" "kagent" {
     providers = null
     examples  = { enabled = false }
 
-    # Without readOnly, the tools are bound to a cluster administrator role.
-    "kagent-tools" = { enabled = true, rbac = { readOnly = true } }
+    "kagent-tools" = {
+      enabled = true
+      # By default the server has every provider, and a shell. --read-only drops
+      # the tools that write; readOnly below is about the Kubernetes role only.
+      tools = { enabledTools = ["k8s"], args = ["--read-only"] }
+      # Without readOnly, a cluster administrator role. Without ate-system: the
+      # pod and Job specs there carry the RustFS keys in clear.
+      rbac = {
+        readOnly   = true
+        namespaces = [local.kagent_namespace, local.gateway_namespace, local.librechat_namespace]
+      }
+    }
 
     ui = merge(
       { auth = { ssoRedirectPath = "/oauth2/start" } },
@@ -298,17 +314,22 @@ resource "helm_release" "kagent" {
   atomic  = true
   timeout = 600
 
-  depends_on = [helm_release.substrate]
+  # librechat_support creates the librechat namespace, where the tools get a Role.
+  depends_on = [
+    helm_release.kagent_bootstrap,
+    helm_release.substrate,
+    helm_release.librechat_support,
+  ]
 }
 
-# The agents, what runs them, and who may reach the kagent controller and UI.
+# The agents and what runs them.
 resource "helm_release" "agents" {
   count = var.kagent_enabled ? 1 : 0
 
   name      = "agents"
   namespace = local.kagent_namespace
   chart     = "${path.module}/../../charts/agents"
-  version   = "0.1.0"
+  version   = "0.1.1"
 
   values = [yamlencode({
     gatewayBaseUrl = local.gateway_base_url
@@ -323,12 +344,6 @@ resource "helm_release" "agents" {
         tools    = agent.tools
       }
     ]
-    callers = {
-      portalNamespace    = local.portal_namespace
-      gatewayNamespace   = local.gateway_namespace
-      gatewayName        = local.gateway_name
-      substrateNamespace = local.substrate_namespace
-    }
   })]
 
   wait   = true

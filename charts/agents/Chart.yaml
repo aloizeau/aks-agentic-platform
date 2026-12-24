@@ -1,8 +1,8 @@
 apiVersion: v2
 name: agents
-description: The agents published with kagent, the harness that runs them and the network policies of the kagent controller and UI.
+description: The agents published with kagent and the harness that runs them.
 type: application
 # Bump it with every template change: Terraform compares the version and the
 # values, not the templates. kagent.tf pins the same.
-version: 0.1.0
+version: 0.1.1
 appVersion: "1.1.1"

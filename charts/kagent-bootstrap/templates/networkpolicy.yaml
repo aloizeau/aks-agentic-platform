@@ -1,3 +1,4 @@
+# Here and not next to the agents: they must exist before the controller starts.
 # In trusted-proxy mode the controller reads the user from a token it does not
 # verify: only callers that check tokens first may reach it. Kubelet probes come
 # from the node, which Cilium admits whatever the policies say. The worker pods
@@ -54,10 +55,41 @@ spec:
         # The agents call back through the egress proxy of Agent Substrate.
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ .Values.callers.substrateNamespace | quote }}
+              kubernetes.io/metadata.name: ate-system
           podSelector:
             matchLabels:
               app: atenet-egress
       ports:
         - protocol: TCP
           port: 8083
+---
+# The Kubernetes tools ask nobody for a token.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kagent-tools
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kagent-tools
+      app.kubernetes.io/instance: kagent
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # The controller lists the tools every five minutes.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: controller
+        # The agents call them, through the egress proxy of Agent Substrate.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ate-system
+          podSelector:
+            matchLabels:
+              app: atenet-egress
+      ports:
+        - protocol: TCP
+          port: 8084

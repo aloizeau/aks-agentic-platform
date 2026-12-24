@@ -1,9 +1,9 @@
 apiVersion: v2
 name: kagent-bootstrap
-description: What the kagent CLI does outside Helm, the certificate authorities of Agent Substrate, the PostgreSQL roles and the connection Secrets.
+description: What the kagent CLI does outside Helm, the certificate authorities of Agent Substrate, the PostgreSQL roles and the connection Secrets, and the network policies of kagent.
 type: application
 # Bump it with every change, scripts included: Terraform compares the version
 # and the values, not the files, and the Jobs carry the version in their name,
 # so a new version runs them again. kagent.tf pins the same.
-version: 0.1.1
+version: 0.1.2
 appVersion: "1.1.1"

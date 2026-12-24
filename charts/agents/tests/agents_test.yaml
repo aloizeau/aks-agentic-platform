@@ -154,3 +154,10 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/agents/0/model'"
+
+  # They must exist before the kagent release: kagent-bootstrap has them.
+  - it: brings no network policy
+    asserts:
+      - not: true
+        isKind:
+          of: NetworkPolicy

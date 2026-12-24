@@ -1,4 +1,4 @@
-# terraform/platform/kagent.tf sets every value down to postgres. Those
+# terraform/platform/kagent.tf sets every value down to callers. Those
 # placeholders only let "helm lint" and "helm template" run on the chart alone.
 # The versions and checksums below are the real ones.
 
@@ -21,6 +21,16 @@ postgres:
   host: placeholder.postgres.database.azure.com
   # Name of the db-prep identity: its PostgreSQL login.
   adminUser: placeholder
+
+# Who may reach kagent, besides its own pods and the egress proxy of Agent
+# Substrate. In trusted-proxy mode the controller does not verify tokens: the
+# network policies are its only protection.
+callers:
+  # Namespace of the proxy that signs users in.
+  portalNamespace: portal
+  # The internal gateway, which publishes /mcp.
+  gatewayNamespace: agentgateway-system
+  gatewayName: ai-gateway
 
 # The only tool that writes the pools in the format of Substrate, published as a
 # release asset, in no image. Version of the substrate charts; the checksum is

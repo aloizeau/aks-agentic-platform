@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["gatewayBaseUrl", "agents", "callers"],
+  "required": ["gatewayBaseUrl", "agents"],
   "definitions": {
     "dnsLabel": {
       "type": "string",
@@ -30,17 +30,6 @@
             "items": { "type": "string", "minLength": 1 }
           }
         }
-      }
-    },
-    "callers": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["portalNamespace", "gatewayNamespace", "gatewayName", "substrateNamespace"],
-      "properties": {
-        "portalNamespace": { "$ref": "#/definitions/dnsLabel" },
-        "gatewayNamespace": { "$ref": "#/definitions/dnsLabel" },
-        "gatewayName": { "$ref": "#/definitions/dnsLabel" },
-        "substrateNamespace": { "$ref": "#/definitions/dnsLabel" }
       }
     }
   }

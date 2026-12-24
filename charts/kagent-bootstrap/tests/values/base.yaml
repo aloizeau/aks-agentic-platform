@@ -8,3 +8,7 @@ clusterIssuer: https://oidc.example.org/tenant/cluster/
 postgres:
   host: pg-test.postgres.database.azure.com
   adminUser: id-test-db-prep
+callers:
+  portalNamespace: portal-test
+  gatewayNamespace: gateway-test
+  gatewayName: gw-test

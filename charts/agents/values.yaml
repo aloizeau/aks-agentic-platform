@@ -11,14 +11,3 @@ gatewayBaseUrl: http://ai-gateway.agentgateway-system.svc.cluster.local/v1
 #   audience: agent-<name>, one per agent: the gateway limits each agent on it
 #   tools: [<tool of kagent-tools>]
 agents: []
-
-# Who may reach the kagent UI and controller. In trusted-proxy mode the
-# controller does not verify tokens: these policies are its only protection.
-callers:
-  # Namespace of the proxy that signs users in.
-  portalNamespace: portal
-  # The internal gateway, which publishes /mcp.
-  gatewayNamespace: agentgateway-system
-  gatewayName: ai-gateway
-  # Namespace of Agent Substrate: the agents call back through its egress proxy.
-  substrateNamespace: ate-system
