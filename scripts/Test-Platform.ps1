@@ -59,10 +59,11 @@ function Send-Request {
     $known = @($global:Error)
     if ($Rpc) {
         $request.Method = 'Post'
-        $request.ContentType = 'application/json'
+        # PowerShell 7.0-7.3 does not encode a string body as UTF-8 by itself.
+        $request.ContentType = 'application/json; charset=utf-8'
         # The gateway refuses a client that does not accept both.
         $request.Headers['Accept'] = 'application/json, text/event-stream'
-        $request.Body = $Rpc | ConvertTo-Json -Depth 6
+        $request.Body = [Text.Encoding]::UTF8.GetBytes(($Rpc | ConvertTo-Json -Depth 6))
         # TimeoutSec stops at the headers of a stream; this one bounds its silences (7.4+).
         if ($PSVersionTable.PSVersion -ge [version]'7.4') { $request.OperationTimeoutSeconds = 120 }
     }
@@ -104,7 +105,10 @@ function Invoke-Mcp([string]$Method, [hashtable]$Params) {
     $response = Send-Request '/mcp' -Authenticated -Rpc @{ jsonrpc = '2.0'; id = 1; method = $Method; params = $Params }
     $message = ConvertFrom-McpBody $response.Content 1
     if ($message -and $message['error']) {
-        throw "erreur JSON-RPC $($message['error']['code']) : $("$($message['error']['message'])" -replace '\s+', ' ')"
+        # $Error keeps what is thrown: mask the token before, in case the server quotes it.
+        $reason = "erreur JSON-RPC $($message['error']['code']) : $($message['error']['message'])" -replace '\s+', ' '
+        if ($script:token) { $reason = $reason.Replace($script:token, '<jeton>') }
+        throw $reason
     }
     if ($response.Status -ne 200) { throw "réponse $($response.Status)" }
     if (-not $message) { throw 'réponse MCP illisible' }
@@ -227,8 +231,14 @@ try {
                 arguments = @{ agent = @{ namespace = 'kagent'; name = $agent }; message = 'Réponds par le mot OUI.' }
             }
             $text = @(foreach ($part in $result['content']) { $part['text'] }) -join ' '
-            if ($result['isError']) { "erreur : $($text -replace '\s+', ' ')" }
-            elseif (-not $text.Trim()) { 'texte vide' }
+            if ($result['isError']) { return "erreur : $($text -replace '\s+', ' ')" }
+            # Without a reply, kagent answers no error: its text is then the task as JSON.
+            $task = $result['structuredContent']
+            $state = if ($task) { $task['state'] }
+            if ($state -ne 'TASK_STATE_COMPLETED') { return "état $(if ($state) { $state } else { 'inconnu' })" }
+            if (-not $text.Trim()) { return 'texte vide' }
+            $dump = try { $text | ConvertFrom-Json -AsHashtable } catch { $null }
+            if ($dump -is [Collections.IDictionary] -and $dump['id'] -and $dump['id'] -eq $task['task_id']) { 'tâche terminée sans réponse' }
         }
     }
     foreach ($check in $withToken.GetEnumerator()) {

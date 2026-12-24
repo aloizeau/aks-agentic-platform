@@ -180,7 +180,8 @@ function Assert-PlanDestroyAllowed {
     Write-Information "Plan : $($created.Count) à créer, $($updated.Count) à modifier, $($destroyed.Count) à détruire ou remplacer." -InformationAction Continue
 
     if ($destroyed -and -not $AllowDestroy) {
-        $list = $destroyed.Address -join "`n  "
+        # ForEach-Object: on an array, .Address is a method of the array itself.
+        $list = ($destroyed | ForEach-Object Address) -join "`n  "
         throw "Le plan détruit ou remplace des ressources :`n  $list`nRelisez-le, puis relancez avec -AllowDestroy si c'est voulu."
     }
 }

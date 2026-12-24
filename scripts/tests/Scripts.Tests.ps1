@@ -79,7 +79,11 @@ Describe 'Scripts' {
         $fake.mcpRequests = [Collections.Generic.List[object]]::new()
         $fake.mcpShape = 'sse'
         $fake.mcpTools = @('list_agents', 'invoke_agent')
-        $fake.mcpCall = @{ content = @(@{ type = 'text'; text = 'OUI' }) }
+        # invoke_agent as kagent answers it: the reply in content, the task in structuredContent.
+        $fake.mcpCall = @{
+            content           = @(@{ type = 'text'; text = 'OUI' })
+            structuredContent = @{ session_id = 's-1'; task_id = 't-1'; context_id = 's-1'; state = 'TASK_STATE_COMPLETED'; text = 'OUI' }
+        }
         $fake.mcpError = $null
 
         Mock -ModuleName Common az {
@@ -159,8 +163,9 @@ Describe 'Scripts' {
             }
             $authorization = if ($Headers) { $Headers['Authorization'] }
             if ($uri -like '*/mcp') {
-                $rpc = $Body | ConvertFrom-Json -AsHashtable
+                $rpc = $(if ($Body -is [byte[]]) { [Text.Encoding]::UTF8.GetString($Body) } else { $Body }) | ConvertFrom-Json -AsHashtable
                 $fake.mcpRequests.Add([pscustomobject]@{ Method = $rpc['method']; Params = $rpc['params']; Authorization = $authorization
+                        ContentType = "$ContentType"; Bytes = $Body -is [byte[]]; Silence = $PesterBoundParameters['OperationTimeoutSeconds']
                         Accept = $Headers['Accept']; NoProxy = [bool]$NoProxy; Timeout = $PesterBoundParameters['TimeoutSec'] ?? $PesterBoundParameters['ConnectionTimeoutSeconds']; Verb = "$Method" })
                 if ($fake.requestError) { throw $fake.requestError }
                 if (-not $authorization) { return [pscustomobject]@{ StatusCode = $fake.anonymousStatus; Content = 'authentication failure' } }
@@ -237,6 +242,15 @@ Describe 'Scripts' {
             $message | Should -Match 'denied for'
             $message | Should -Not -Match $subscription
             $message | Should -Not -Match $tenant
+        }
+
+        It 'names the <count> destroyed resource(s) when it refuses a plan' -ForEach @(
+            @{ count = 1; addresses = @('helm_release.gateway') }
+            @{ count = 2; addresses = @('helm_release.gateway', 'kubernetes_namespace_v1.kagent[0]') }
+        ) {
+            $changes = @(foreach ($address in $addresses) { [pscustomobject]@{ Address = $address; Actions = @('delete') } })
+            $message = try { Assert-PlanDestroyAllowed -Changes $changes } catch { "$_" }
+            foreach ($address in $addresses) { $message | Should -BeLike "*$([WildcardPattern]::Escape($address))*" }
         }
 
         It 'reads a Terraform output from the terraform directory' {
@@ -796,6 +810,11 @@ Describe 'Scripts' {
             $fake.mcpRequests.Verb | Should -Be (@('Post') * 4)
             $fake.mcpRequests.NoProxy | Should -Not -Contain $false
             $fake.mcpRequests[3].Timeout | Should -Be 120
+            $fake.mcpRequests.ContentType | Should -Be (@('application/json; charset=utf-8') * 4)
+            $fake.mcpRequests.Bytes | Should -Not -Contain $false
+            # The parameter appeared with PowerShell 7.4: the script sets it only there.
+            $silence = if ($PSVersionTable.PSVersion -ge [version]'7.4') { 120 }
+            foreach ($request in $fake.mcpRequests) { $request.Silence | Should -Be $silence }
             $call = $fake.mcpRequests[3].Params
             $call['name'] | Should -Be 'invoke_agent'
             $call['arguments']['agent']['namespace'] | Should -Be 'kagent'
@@ -833,9 +852,10 @@ Describe 'Scripts' {
 
         It 'says NON when invoke_agent returns <case>' -ForEach @(
             @{ case = 'a JSON-RPC error'; rpcError = @{ code = -32602; message = 'unknown tool' }; result = $null; expected = '-32602.*unknown tool' }
-            @{ case = 'an error result'; rpcError = $null; result = @{ isError = $true; content = @(@{ type = 'text'; text = "agent not ready`nretry later" }) }; expected = 'agent not ready retry later' }
-            @{ case = 'an empty text'; rpcError = $null; result = @{ content = @(@{ type = 'text'; text = '' }) }; expected = 'texte vide' }
-            @{ case = 'no content'; rpcError = $null; result = @{ content = @() }; expected = 'texte vide' }
+            @{ case = 'a tool error'; rpcError = $null; expected = 'agent not ready retry later'
+                result = @{ isError = $true; content = @(@{ type = 'text'; text = "agent not ready`nretry later" }) } }
+            @{ case = 'an empty text'; rpcError = $null; expected = 'texte vide'
+                result = @{ content = @(@{ type = 'text'; text = '' }); structuredContent = @{ task_id = 't-1'; state = 'TASK_STATE_COMPLETED' } } }
         ) {
             $fake.agents = @('platform-guide')
             $fake.mcpError = $rpcError
@@ -847,6 +867,33 @@ Describe 'Scripts' {
             $failed[0] | Should -Match "invoke_agent sur platform-guide.*$expected"
         }
 
+        # Without a reply, kagent answers the whole task as JSON, question included, and no error.
+        It 'says NON when the task is <case>' -ForEach @(
+            @{ case = 'still working'; state = 'TASK_STATE_WORKING'; expected = 'état TASK_STATE_WORKING' }
+            @{ case = 'canceled'; state = 'TASK_STATE_CANCELED'; expected = 'état TASK_STATE_CANCELED' }
+            @{ case = 'completed without a reply'; state = 'TASK_STATE_COMPLETED'; expected = 'terminée sans réponse' }
+        ) {
+            $fake.agents = @('platform-guide')
+            $dump = @{ id = 't-1'; contextId = 's-1'; status = @{ state = $state }
+                history = @(@{ role = 'ROLE_USER'; parts = @(@{ text = 'Réponds par le mot OUI.' }) }) } | ConvertTo-Json -Depth 6 -Compress
+            $fake.mcpCall = @{
+                content           = @(@{ type = 'text'; text = $dump })
+                structuredContent = @{ session_id = 's-1'; task_id = 't-1'; context_id = 's-1'; state = $state; text = $dump }
+            }
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            $failed = @($fake.messages -match '^NON ')
+            $failed | Should -HaveCount 1
+            $failed[0] | Should -Match "invoke_agent sur platform-guide.*$expected"
+        }
+
+        It 'says OUI when the reply is itself a JSON object' {
+            $fake.agents = @('platform-guide')
+            $fake.mcpCall.content = @(@{ type = 'text'; text = '{"id":"autre","reponse":"OUI"}' })
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+        }
+
         It 'never writes the token in an MCP failure that quotes it' {
             $fake.agents = @('platform-guide')
             $fake.mcpCall = @{ isError = $true; content = @(@{ type = 'text'; text = "refused: Bearer $($fake.token)" }) }
@@ -856,9 +903,12 @@ Describe 'Scripts' {
 
             $fake.messages.Clear()
             $fake.mcpError = @{ code = -32603; message = "bad token $($fake.token)" }
+            $global:Error.Clear()
             & $testPlatform -SubscriptionId $subscription
             $fake.messages -match '^NON .*<jeton>' | Should -Not -BeNullOrEmpty
             $fake.messages -join "`n" | Should -Not -Match $fake.token
+            $global:Error.Count | Should -BeGreaterThan 0
+            Get-Error -Newest 256 | Out-String -Width 500 | Should -Not -Match $fake.token
         }
 
         It 'counts the agent checks that need a token as NON when there is none' {
