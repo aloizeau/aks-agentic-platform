@@ -28,9 +28,7 @@ Import-Module (Join-Path $PSScriptRoot 'Common.psm1')
 Assert-Tool az, terraform
 $account = Confirm-Subscription -SubscriptionId $SubscriptionId
 Write-Information "Abonnement courant : $($account.Name)" -InformationAction Continue
-Assert-ResourceGroupOwned "rg-$Prefix" $Prefix
-Assert-ClusterRunning -Prefix $Prefix
-$cluster = "aks-$Prefix"
+$cluster = (Get-PlatformTarget -Prefix $Prefix).Cluster
 
 $planFile = 'platform-destroy.tfplan'
 try {

@@ -51,6 +51,7 @@ Describe 'Scripts' {
         $fake.account = @{ id = $subscription; tenantId = $tenant; name = 'Abonnement de test' } | ConvertTo-Json
         $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'azurerm_resource_group' @('create') $null @{ name = 'rg-agtevt' })
         $fake.rgOutput = 'rg-agtevt'
+        $fake.clusterOutput = 'aks-agtevt'
         $fake.pools = '[{"name":"system","nodeLabels":null}]'
         $fake.aksPower = 'Running'
         $fake.pgState = 'Ready'
@@ -128,6 +129,7 @@ Describe 'Scripts' {
                 ' show -json' { return $fake.plan }
                 ' output -raw resource_group_name' { return $fake.rgOutput }
                 ' output -raw gateway_scope' { return $fake.scope }
+                ' output -raw cluster_name' { return $fake.clusterOutput }
                 ' output -json' { return (@{ published_models = @{ value = @($fake.published) } } | ConvertTo-Json -Depth 4) }
                 ' state list' { return $fake.stateList }
             }
@@ -145,8 +147,16 @@ Describe 'Scripts' {
             }
             $authorization = if ($Headers) { $Headers['Authorization'] }
             $model = if ($Body) { ($Body | ConvertFrom-Json).model }
-            $fake.requests.Add([pscustomobject]@{ Uri = $uri; Authorization = $authorization; Model = $model; NoProxy = [bool]$NoProxy })
-            if ($fake.requestError) { throw $fake.requestError }
+            $fake.requests.Add([pscustomobject]@{ Uri = $uri; Authorization = $authorization; Model = $model; NoProxy = [bool]$NoProxy
+                    Silenced = @('Verbose', 'Debug' | Where-Object { $PesterBoundParameters.ContainsKey($_) -and -not $PesterBoundParameters[$_] }).Count -eq 2
+                })
+            if ($fake.requestError) {
+                # Like the real cmdlet, the record keeps the request and its headers.
+                $sent = [Net.Http.HttpRequestMessage]::new('Get', $uri)
+                if ($authorization) { $sent.Headers.Add('Authorization', $authorization) }
+                throw [Management.Automation.ErrorRecord]::new(
+                    [Net.Http.HttpRequestException]::new($fake.requestError), 'FakeRequest', 'ConnectionError', $sent)
+            }
             $status = 200
             $content = @{ data = @($fake.published | ForEach-Object { @{ id = $_ } }) }
             if (-not $authorization) { $status = $fake.anonymousStatus }
@@ -392,9 +402,19 @@ Describe 'Scripts' {
 
         AfterEach { Remove-Item -Path $platformDir -Recurse -Force -ErrorAction Ignore }
 
-        It 'is empty, without calling terraform, when the platform was never initialised' {
+        It 'is empty, without calling terraform, when nothing was ever configured' {
             Test-PlatformStateEmpty | Should -BeTrue
             $fake.calls | Should -BeNullOrEmpty
+        }
+
+        It 'is not empty when only the Azure root is configured, and names bootstrap-state.ps1' {
+            $rootBackend = Join-Path $terraformDir 'backend.hcl'
+            Set-Content -Path $rootBackend -Value 'key = "x"'
+            try {
+                Test-PlatformStateEmpty | Should -BeFalse
+                $fake.messages -join "`n" | Should -Match 'bootstrap-state\.ps1'
+                $fake.calls | Should -BeNullOrEmpty
+            } finally { Remove-Item -Path $rootBackend }
         }
 
         It 'initialises then lists when backend.hcl is there' {
@@ -465,6 +485,47 @@ Describe 'Scripts' {
             $fake.calls -match '^terraform .* (plan|apply) ' | Should -BeNullOrEmpty
         }
 
+        It '<script> refuses a state whose cluster differs from -Prefix, before checking any cluster' -ForEach @(
+            @{ script = 'deploy-platform.ps1' }, @{ script = 'destroy-platform.ps1' }, @{ script = 'Test-Platform.ps1' }
+        ) {
+            $fake.typed = 'aks-other'
+            $parameters = @{ SubscriptionId = $subscription }
+            if ($script -ne 'Test-Platform.ps1') { $parameters.Confirm = $false }
+            { & (Join-Path $scripts $script) @parameters -Prefix 'other' } | Should -Throw '*-Prefix*'
+            # A shorter prefix passes the resource group guard, not the cluster name.
+            { & (Join-Path $scripts $script) @parameters -Prefix 'agt' } | Should -Throw '*aks-agtevt*-Prefix*'
+            $fake.calls -match 'aks (show|get-credentials)| plan | apply ' | Should -BeNullOrEmpty
+            Should -Invoke Read-Host -Times 0
+        }
+
+        It '<script> refuses a state whose resource group is outside the prefix' -ForEach @(
+            @{ script = 'deploy-platform.ps1' }, @{ script = 'destroy-platform.ps1' }, @{ script = 'Test-Platform.ps1' }
+        ) {
+            $fake.rgOutput = 'rg-siteweb'
+            $parameters = @{ SubscriptionId = $subscription }
+            if ($script -ne 'Test-Platform.ps1') { $parameters.Confirm = $false }
+            { & (Join-Path $scripts $script) @parameters } | Should -Throw '*rg-siteweb*'
+            $fake.calls -match 'aks (show|get-credentials)| plan | apply ' | Should -BeNullOrEmpty
+        }
+
+        It '<script> says to deploy phase 1 when the state has no output' -ForEach @(
+            @{ script = 'deploy-platform.ps1' }, @{ script = 'destroy-platform.ps1' }, @{ script = 'Test-Platform.ps1' }
+        ) {
+            $fake.clusterOutput = 'Warning: No outputs found'
+            $parameters = @{ SubscriptionId = $subscription }
+            if ($script -ne 'Test-Platform.ps1') { $parameters.Confirm = $false }
+            { & (Join-Path $scripts $script) @parameters } | Should -Throw '*deploy.ps1*'
+            $fake.calls -match 'aks (show|get-credentials)| plan | apply ' | Should -BeNullOrEmpty
+        }
+
+        It 'checks the power state of the cluster named by the state' {
+            & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
+            $output = $fake.calls.FindIndex({ param($c) $c -like 'terraform * output -raw cluster_name' })
+            $show = $fake.calls.FindIndex({ param($c) $c -like 'az aks show --resource-group rg-agtevt --name aks-agtevt *' })
+            $output | Should -BeGreaterThan -1
+            $show | Should -BeGreaterThan $output
+        }
+
         It '<script> applies nothing under -WhatIf and removes the plan file' -ForEach @(
             @{ script = 'deploy-platform.ps1' }, @{ script = 'destroy-platform.ps1' }
         ) {
@@ -477,7 +538,7 @@ Describe 'Scripts' {
 
         It 'deploy-platform.ps1 applies the saved plan of the platform root, then removes it' {
             & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
-            $fake.calls -match ' init ' | Should -BeLike 'terraform -chdir=*platform init -input=false -backend-config=backend.hcl'
+            $fake.calls -match 'platform init ' | Should -BeLike 'terraform -chdir=*platform init -input=false -backend-config=backend.hcl'
             $fake.calls -match ' plan ' | Should -BeLike "terraform -chdir=*platform plan -input=false -var subscription_id=$subscription -out=platform.tfplan"
             $fake.calls -match ' apply ' | Should -BeLike 'terraform -chdir=*platform apply -input=false platform.tfplan'
             Join-Path $platformDir 'platform.tfplan' | Should -Not -Exist
@@ -547,6 +608,7 @@ Describe 'Scripts' {
             $fake.requests[0].Authorization | Should -BeNullOrEmpty
             $fake.requests[2].Model | Should -Be 'gpt-light (foundry)'
             $fake.requests.NoProxy | Should -Not -Contain $false
+            $fake.requests.Silenced | Should -Not -Contain $false
 
             $fake.calls | Should -Contain 'stop-process 4242'
             $fake.kubeconfig | Should -Not -Exist
@@ -575,6 +637,16 @@ Describe 'Scripts' {
                 "$streams`n$($fake.messages -join "`n")`n$($fake.calls -join "`n")" | Should -Not -Match $fake.token
             }
             $fake.requests.Authorization | Should -Contain "Bearer $($fake.token)"
+        }
+
+        It 'leaves no trace of the token in $Error after a failed request' {
+            $fake.requestError = 'connection refused'
+            $global:Error.Clear()
+            & $testPlatform -SubscriptionId $subscription
+            $fake.requests.Authorization | Should -Contain "Bearer $($fake.token)"
+            $global:Error.Count | Should -BeGreaterThan 0
+            Get-Error -Newest 256 | Out-String -Width 500 | Should -Not -Match $fake.token
+            $fake.messages -match '^NON .*connection refused' | Should -Not -BeNullOrEmpty
         }
 
         It 'says why the token checks could not run, counts them as NON and returns 1' {

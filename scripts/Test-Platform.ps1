@@ -14,7 +14,6 @@ user is never displayed. The chat check calls a gpt-light model, billed per toke
 ./scripts/Test-Platform.ps1 -SubscriptionId <id>
 #>
 [CmdletBinding()]
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Prefix', Justification = 'Used inside the try block.')]
 param(
     [Parameter(Mandatory)]
     [ValidatePattern('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')]
@@ -52,7 +51,18 @@ function Send-Request {
         $request.ContentType = 'application/json'
         $request.Body = @{ model = $Model; messages = @(@{ role = 'user'; content = 'Réponds OK.' }) } | ConvertTo-Json -Depth 4
     }
-    $response = Invoke-WebRequest @request
+    # The error record of a failed request keeps its headers, token included:
+    # drop the new records and rethrow the message alone.
+    $known = @($global:Error)
+    try { $response = Invoke-WebRequest @request }
+    catch {
+        $message = "$($_.Exception.Message)"
+        if ($script:token) { $message = $message.Replace($script:token, '<jeton>') }
+        for ($i = $global:Error.Count - 1; $i -ge 0; $i--) {
+            if ($global:Error[$i] -notin $known) { $global:Error.RemoveAt($i) }
+        }
+        throw $message
+    }
     $json = $null
     try { $json = $response.Content | ConvertFrom-Json -AsHashtable }
     catch { $json = $null }
@@ -75,10 +85,8 @@ function Write-Check([string]$Check, [scriptblock]$Body) {
 Assert-Tool az, terraform, kubectl
 $account = Confirm-Subscription -SubscriptionId $SubscriptionId
 Write-Information "Abonnement courant : $($account.Name)" -InformationAction Continue
-Assert-ResourceGroupOwned "rg-$Prefix" $Prefix
-Assert-ClusterRunning -Prefix $Prefix
+$target = Get-PlatformTarget -Prefix $Prefix
 
-$null = Initialize-Terraform
 $scope = Get-TerraformOutput 'gateway_scope'
 $null = Initialize-Terraform -Platform
 $outputs = (Invoke-Terraform -Platform -Arguments 'output', '-json') -join "`n" | ConvertFrom-Json -AsHashtable
@@ -101,7 +109,7 @@ $previousKubeconfig = $env:KUBECONFIG
 $forward = $null
 try {
     $env:KUBECONFIG = $kubeconfig
-    $null = Invoke-Az aks get-credentials --resource-group "rg-$Prefix" --name "aks-$Prefix" --admin --file $kubeconfig --overwrite-existing
+    $null = Invoke-Az aks get-credentials --resource-group $target.ResourceGroup --name $target.Cluster --admin --file $kubeconfig --overwrite-existing
 
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()

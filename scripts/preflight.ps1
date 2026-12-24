@@ -174,7 +174,8 @@ Invoke-Check 'Modèles Foundry' {
     }
 }
 
-# The platform root pulls its charts from these registries, from this machine.
+# Charts come from ghcr.io and quay.io, pulled from this machine;
+# registry.librechat.ai serves the LibreChat image.
 foreach ($registry in 'quay.io', 'ghcr.io', 'registry.librechat.ai') {
     $status = 0
     try { $status = [int](Invoke-WebRequest -Uri "https://$registry/v2/" -TimeoutSec 5 -SkipHttpErrorCheck).StatusCode }

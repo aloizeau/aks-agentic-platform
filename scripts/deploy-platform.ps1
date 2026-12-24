@@ -32,8 +32,7 @@ Import-Module (Join-Path $PSScriptRoot 'Common.psm1')
 Assert-Tool az, terraform
 $account = Confirm-Subscription -SubscriptionId $SubscriptionId
 Write-Information "Abonnement courant : $($account.Name)" -InformationAction Continue
-Assert-ResourceGroupOwned "rg-$Prefix" $Prefix
-Assert-ClusterRunning -Prefix $Prefix
+$target = Get-PlatformTarget -Prefix $Prefix
 
 $planFile = 'platform.tfplan'
 try {
@@ -47,7 +46,7 @@ try {
         return
     }
 
-    if (-not $PSCmdlet.ShouldProcess("cluster aks-$Prefix (abonnement $($account.Name))", 'Appliquer ce plan de la plateforme')) {
+    if (-not $PSCmdlet.ShouldProcess("cluster $($target.Cluster) (abonnement $($account.Name))", 'Appliquer ce plan de la plateforme')) {
         return
     }
 

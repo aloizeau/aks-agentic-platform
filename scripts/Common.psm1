@@ -186,27 +186,56 @@ function Assert-PlanDestroyAllowed {
 }
 
 function Get-ClusterPowerState {
-    param([Parameter(Mandatory)][string]$Prefix)
+    param(
+        [Parameter(Mandatory)][string]$Prefix,
+        [string]$ResourceGroup = "rg-$Prefix",
+        [string]$Name = "aks-$Prefix"
+    )
 
-    (Invoke-Az aks show --resource-group "rg-$Prefix" --name "aks-$Prefix" --query powerState.code --output tsv) -join ''
+    (Invoke-Az aks show --resource-group $ResourceGroup --name $Name --query powerState.code --output tsv) -join ''
 }
 
-# The API server of a stopped cluster does not answer.
-function Assert-ClusterRunning {
+# The cluster the platform root acts on is the one recorded in the Azure state,
+# not the one -Prefix names: the two must agree. Reading the state needs no
+# running cluster. The API server of a stopped cluster does not answer, hence
+# the last check.
+function Get-PlatformTarget {
     param([Parameter(Mandatory)][string]$Prefix)
 
-    $state = Get-ClusterPowerState -Prefix $Prefix
-    if ($state -ne 'Running') {
-        throw "Le cluster aks-$Prefix n'est pas démarré (état : $state). Lancez start.ps1, puis relancez ce script."
+    $null = Initialize-Terraform
+    $target = @{}
+    foreach ($name in 'resource_group_name', 'cluster_name') {
+        $target[$name] = Get-TerraformOutput $name
+        # Without the output, Terraform prints a warning instead of a name.
+        if ($target[$name] -notmatch '^[\w.()-]+$') {
+            throw "Sortie $name absente de l'état Azure. Lancez d'abord deploy.ps1."
+        }
     }
+    $resourceGroup = $target['resource_group_name']
+    $cluster = $target['cluster_name']
+    Assert-ResourceGroupOwned $resourceGroup $Prefix
+    if ($cluster -ne "aks-$Prefix") {
+        throw "Refus : l'état Azure désigne le cluster « $cluster », pas « aks-$Prefix ». Vérifiez -Prefix."
+    }
+
+    $state = Get-ClusterPowerState -Prefix $Prefix -ResourceGroup $resourceGroup -Name $cluster
+    if ($state -ne 'Running') {
+        throw "Le cluster $cluster n'est pas démarré (état : $state). Lancez start.ps1, puis relancez ce script."
+    }
+    [pscustomobject]@{ ResourceGroup = $resourceGroup; Cluster = $cluster }
 }
 
 # True when nothing of the platform is deployed. Fails closed: a state that
 # cannot be read counts as not empty.
 function Test-PlatformStateEmpty {
     $configured = Test-Path (Join-Path $script:platformDirectory 'backend.hcl')
-    # Neither backend nor working directory: the platform was never deployed.
-    if (-not $configured -and -not (Test-Path (Join-Path $script:platformDirectory '.terraform'))) { return $true }
+    if (-not $configured -and -not (Test-Path (Join-Path $script:platformDirectory '.terraform'))) {
+        # Nothing configured at all: the platform was never deployed. With the
+        # Azure root configured, it may have been, from another workstation.
+        if (-not (Test-Path (Join-Path $script:terraformDirectory 'backend.hcl'))) { return $true }
+        Write-Information "terraform/platform n'est pas configuré sur ce poste : son état ne peut pas être vérifié. Lancez bootstrap-state.ps1, puis relancez ce script." -InformationAction Continue
+        return $false
+    }
 
     try {
         if ($configured) { $null = Initialize-Terraform -Platform }
@@ -229,4 +258,4 @@ function Get-MissingResourceProvider {
 
 Export-ModuleMember -Function Invoke-Az, Invoke-Kubectl, Invoke-Terraform, Get-AzJson, Confirm-Subscription,
 Assert-Tool, Get-TerraformOutput, Assert-ResourceGroupOwned, Get-PlanChange, Get-MissingResourceProvider,
-Initialize-Terraform, Assert-PlanDestroyAllowed, Get-ClusterPowerState, Assert-ClusterRunning, Test-PlatformStateEmpty
+Initialize-Terraform, Assert-PlanDestroyAllowed, Get-ClusterPowerState, Get-PlatformTarget, Test-PlatformStateEmpty
