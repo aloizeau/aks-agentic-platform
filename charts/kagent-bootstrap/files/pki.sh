@@ -1,7 +1,8 @@
 #!/bin/sh
 # Creates the certificate authorities, the token signing key and the two copies
 # of certificates that Agent Substrate expects, each only when it is missing:
-# replacing a pool invalidates every certificate issued from it.
+# replacing a pool invalidates every certificate issued from it. One exception:
+# the copy that agentgateway reads is replaced when it differs from its pool.
 # Needs KUBECTL_ATE_URL, KUBECTL_ATE_SHA256 and WORK_DIR.
 set -eu
 
@@ -68,13 +69,24 @@ else
   kubectl create secret generic actor-id-ca-certs --namespace ate-system --from-file=ca.crt="$WORK_DIR/ca.crt"
 fi
 
-# Read by agentgateway, to fetch the signing keys of the agents over TLS.
+# Read by agentgateway, to fetch the signing keys of the agents over TLS. Its
+# namespace outlives the one of the pool: after a new installation, the copy is
+# that of the old authority. As in find_object, the reads are plain assignments.
 found="$(find_object configmap agentgateway-system substrate-service-dns-ca)"
-if [ -n "$found" ]; then
-  echo "agentgateway-system/substrate-service-dns-ca : déjà présent, conservé."
-else
-  read_ca_certificate podcertificate-controller-system service-dns-ca-pool
+read_ca_certificate podcertificate-controller-system service-dns-ca-pool
+if [ -z "$found" ]; then
   kubectl create configmap substrate-service-dns-ca --namespace agentgateway-system --from-file=ca.crt="$WORK_DIR/ca.crt"
+else
+  copy="$(kubectl get configmap substrate-service-dns-ca --namespace agentgateway-system --output 'jsonpath={.data.ca\.crt}')"
+  current="$(cat "$WORK_DIR/ca.crt")"
+  if [ "$copy" = "$current" ]; then
+    echo "agentgateway-system/substrate-service-dns-ca : à jour, conservé."
+  else
+    kubectl create configmap substrate-service-dns-ca --namespace agentgateway-system --from-file=ca.crt="$WORK_DIR/ca.crt" \
+      --dry-run=client --output yaml >"$WORK_DIR/copy.yaml"
+    kubectl replace --namespace agentgateway-system --filename "$WORK_DIR/copy.yaml"
+    echo "agentgateway-system/substrate-service-dns-ca : remplacé, l'autorité a changé."
+  fi
 fi
 
 echo "Autorités prêtes."

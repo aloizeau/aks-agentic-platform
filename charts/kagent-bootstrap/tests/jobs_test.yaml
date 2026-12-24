@@ -155,6 +155,7 @@ tests:
         documentIndex: 1
 
   # RBAC cannot restrict create by name: the API server does not know it yet.
+  # Only the copy the gateway reads may be replaced, never an authority.
   - it: lets the certificate Job read and create the listed objects only
     template: rbac-substrate-pki.yaml
     asserts:
@@ -203,7 +204,7 @@ tests:
             - apiGroups: [""]
               resources: [configmaps]
               resourceNames: [substrate-service-dns-ca]
-              verbs: [get]
+              verbs: [get, update]
         documentIndex: 4
 
   - it: binds each Role to the ServiceAccount of the Job

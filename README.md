@@ -233,8 +233,8 @@ For the same reason, do not install kagent on this cluster with its own CLI: Ter
 Two Jobs do what the kagent CLI does outside Helm. Terraform waits for them, up to ten minutes. **If one fails, Helm removes it with its logs**, so follow them from another terminal while `deploy-platform.ps1` applies:
 
 ```powershell
-kubectl -n ate-system logs --follow job/substrate-pki-0.1.2
-kubectl -n kagent logs --follow job/db-prep-0.1.2 --all-containers
+kubectl -n ate-system logs --follow job/substrate-pki-0.1.3
+kubectl -n kagent logs --follow job/db-prep-0.1.3 --all-containers
 ```
 
 The number is the `version` of [charts/kagent-bootstrap/Chart.yaml](charts/kagent-bootstrap/Chart.yaml). The commands fail until the Job and its container exist: repeat them.
@@ -346,17 +346,13 @@ To remove everything, start the platform if it is stopped, then destroy in the r
 
 If the cluster went first, the platform state would describe resources that Terraform can no longer reach. `destroy.ps1` therefore refuses to run while that state is not empty or cannot be read.
 
-`destroy-platform.ps1` leaves some objects in the cluster: the namespaces that Helm created (`agentgateway-system`, `cert-manager`, `external-secrets`, `librechat`), the certificate Secrets `public-chat-tls` and `public-kagent-tls`, the Let's Encrypt account key `letsencrypt-account-key`, the cert-manager CRDs and the ConfigMap `substrate-service-dns-ca`. They disappear with the cluster, and are harmless unless you deploy again on it (below).
+`destroy-platform.ps1` leaves some objects in the cluster: the namespaces that Helm created (`agentgateway-system`, `cert-manager`, `external-secrets`, `librechat`), the certificate Secrets `public-chat-tls` and `public-kagent-tls`, the Let's Encrypt account key `letsencrypt-account-key`, the cert-manager CRDs and the ConfigMap `substrate-service-dns-ca`. They disappear with the cluster, and are harmless. Before you deploy again on it, read the next section.
 
 The namespaces of kagent, Agent Substrate and the portal are destroyed with all they hold: the certificate authorities and the volume `rustfs-data`, with the snapshots of the agents. The PostgreSQL server stays, with the roles and the data of kagent and Substrate, until `destroy.ps1`.
 
 ### Install kagent again on the same cluster
 
-After `destroy-platform.ps1`, or after `kagent_enabled = false`, a new installation creates new certificate authorities. The gateway would keep the copy of the old one and refuse every agent. **Delete that copy first**:
-
-```powershell
-kubectl -n agentgateway-system delete configmap substrate-service-dns-ca --ignore-not-found
-```
+After `destroy-platform.ps1`, or after `kagent_enabled = false`, a new installation creates new certificate authorities. The gateway trusts a copy of one of them, the ConfigMap `substrate-service-dns-ca`, which survived with the old certificate. There is nothing to delete by hand: the certificate Job compares the copy with the new authority and replaces it. This has been tested with a fake `kubectl` only: if every agent gets 401 from the gateway afterwards, look at the log of that Job first.
 
 The database still describes conversations whose snapshots are gone. How kagent and Substrate behave then is unknown: confirm on the cluster.
 
@@ -469,8 +465,8 @@ The rest was read in the sources, never run. In the order of the risk:
 
 | # | To confirm | How to see it |
 |---|---|---|
-| 1 | The SQL Job on Azure: its administrator is not a superuser, and may be refused the creation of the schemas. Its Entra ID token too | `kubectl -n kagent logs job/db-prep-0.1.2 --all-containers` contains `Base de données prête.` |
-| 2 | The certificate Job: download from GitHub, then the tool of Agent Substrate run in a pod | `kubectl -n ate-system logs job/substrate-pki-0.1.2` ends with `Autorités prêtes.` |
+| 1 | The SQL Job on Azure: its administrator is not a superuser, and may be refused the creation of the schemas. Its Entra ID token too | `kubectl -n kagent logs job/db-prep-0.1.3 --all-containers` contains `Base de données prête.` |
+| 2 | The certificate Job: download from GitHub, then the tool of Agent Substrate run in a pod | `kubectl -n ate-system logs job/substrate-pki-0.1.3` ends with `Autorités prêtes.` |
 | 3 | The charts of kagent and Agent Substrate: never downloaded, only read in their repositories. Each release must be ready within its timeout, ten minutes at most | `helm list -A` shows `deployed` everywhere |
 | 4 | The gateway reading the signing keys of the agents over TLS, and accepting a real agent token | An agent answers. Otherwise, look for 401 on `/v1/chat/completions` in `kubectl -n agentgateway-system logs deployment/ai-gateway` |
 | 5 | A real model answer through kagent. The spike never got one: its model key was a dummy | The last line of `Test-Platform.ps1` |

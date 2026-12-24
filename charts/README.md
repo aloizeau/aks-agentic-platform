@@ -18,7 +18,7 @@ Bump `version` in its `Chart.yaml` and in the matching `helm_release` of `terraf
 
 ### `kagent-bootstrap`
 
-The new version also runs both Jobs again, because their names carry it (`substrate-pki-<version>` in `ate-system`, `db-prep-<version>` in `kagent`). The certificate Job creates only what is missing: it never replaces an authority. The SQL Job sets the passwords again from the Secret `db-prep-passwords`.
+The new version also runs both Jobs again, because their names carry it (`substrate-pki-<version>` in `ate-system`, `db-prep-<version>` in `kagent`). The certificate Job creates only what is missing: it never replaces an authority. It replaces one object, the ConfigMap `substrate-service-dns-ca` in `agentgateway-system`, when it differs from the authority it copies. The SQL Job sets the passwords again from the Secret `db-prep-passwords`.
 
 **The images, `kubectlAte`, `postgres.host` and `postgres.adminUser` are part of the Jobs, which Kubernetes does not let change.** Changing one of them without a new version makes the Helm upgrade fail. If a Job fails, Helm removes it with its logs: follow them [during the apply](../README.md#follow-the-installation-of-kagent).
 
@@ -33,17 +33,16 @@ For a new Substrate version, change `kubectlAte` in `values.yaml` too: the check
 
 #### Replace the certificate authorities
 
-They expire 365 days after they were created, and nothing renews them. This follows the procedure of kagent (`helm/README.md`), plus the ConfigMap that this repository adds: the Job keeps an existing copy, and with the old one the gateway would refuse every agent. It has not been tried. The agents are unavailable in the meantime.
+They expire 365 days after they were created, and nothing renews them. This follows the procedure of kagent (`helm/README.md`). The ConfigMap that this repository adds, `substrate-service-dns-ca`, needs no step of its own: the Job of step 2 refreshes it. It has not been tried. The agents are unavailable in the meantime.
 
-1. Delete the authorities and their copies:
+1. Delete the authorities, and the copy kept in `ate-system`:
 
    ```powershell
    kubectl -n ate-system delete secret actor-id-ca-pool actor-id-ca-certs egress-mitm-ca-pool
    kubectl -n podcertificate-controller-system delete secret service-dns-ca-pool pod-identity-ca-pool postgres-ca-pool
-   kubectl -n agentgateway-system delete configmap substrate-service-dns-ca
    ```
 
-2. Bump the version of `kagent-bootstrap`, then run `deploy-platform.ps1`: the certificate Job creates them again.
+2. Bump the version of `kagent-bootstrap`, then run `deploy-platform.ps1`: the certificate Job creates them again, and replaces the copy that the gateway reads.
 3. Restart Agent Substrate, then kagent:
 
    ```powershell

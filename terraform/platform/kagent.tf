@@ -84,7 +84,7 @@ resource "helm_release" "kagent_bootstrap" {
   name      = "kagent-bootstrap"
   namespace = local.kagent_namespace
   chart     = "${path.module}/../../charts/kagent-bootstrap"
-  version   = "0.1.2"
+  version   = "0.1.3"
 
   values = [yamlencode({
     keyVaultUrl = local.azure.key_vault_uri

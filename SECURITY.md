@@ -129,7 +129,7 @@ Regenerating these keys with `terraform apply -replace` does not work as is: the
 
 ### Binary downloaded at the first deployment
 
-No published image contains the tool that creates the certificate authorities of Agent Substrate. The Job `substrate-pki` downloads `kubectl-ate` from the GitHub releases of the project, and runs it only if its SHA-256 matches the one written in [charts/kagent-bootstrap/values.yaml](charts/kagent-bootstrap/values.yaml). The checksum guarantees that the file has not changed since it was pinned, not that it is harmless. The Job can create any Secret in `ate-system` and `podcertificate-controller-system`, and any ConfigMap in `agentgateway-system`: Kubernetes cannot restrict a creation by name.
+No published image contains the tool that creates the certificate authorities of Agent Substrate. The Job `substrate-pki` downloads `kubectl-ate` from the GitHub releases of the project, and runs it only if its SHA-256 matches the one written in [charts/kagent-bootstrap/values.yaml](charts/kagent-bootstrap/values.yaml). The checksum guarantees that the file has not changed since it was pinned, not that it is harmless. The Job can create any Secret in `ate-system` and `podcertificate-controller-system`, and any ConfigMap in `agentgateway-system`: Kubernetes cannot restrict a creation by name. The only object it can change is the ConfigMap `substrate-service-dns-ca`.
 
 ### MongoDB image
 

@@ -34,14 +34,18 @@ setup() {
   cat >"$box/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >>"$BOX/kubectl.log"
-[ -z "${KUBECTL_FAILS:-}" ] || { echo "Error from server (Forbidden)" >&2; exit 1; }
+if [ -n "${KUBECTL_FAILS:-}" ] && [[ "$*" =~ $KUBECTL_FAILS ]]; then
+  echo "Error from server (Forbidden)" >&2
+  exit 1
+fi
 args=("$@")
-namespace="" name="" output="" from=""
+namespace="" name="" output="" from="" file=""
 for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[i]}" in
     --namespace | --secret-namespace) namespace="${args[i + 1]}" ;;
     --name) name="${args[i + 1]}" ;;
     --output) output="${args[i + 1]}" ;;
+    --filename) file="${args[i + 1]}" ;;
     --from-file=ca.crt=*) from="${args[i]#--from-file=ca.crt=}" ;;
   esac
 done
@@ -53,15 +57,20 @@ case "$1 $2" in
       echo "NotFound" >&2
       exit 1
     fi
-    if [ "$output" = name ]; then echo "$2/$3"; else
-      [ "$output" = 'jsonpath={.data.tls\.crt}' ] || exit 1
-      printf -- '-----BEGIN CERTIFICATE-----\n%s\n' "$3" | base64 -w0
-    fi
+    # A pool is a file that holds the generation of its certificate.
+    case "$2 $output" in
+      *" name") echo "$2/$3" ;;
+      'secret jsonpath={.data.tls\.crt}')
+        printf -- '-----BEGIN CERTIFICATE-----\n%s\n%s\n' "$3" "$(cat "$object")" | base64 -w0
+        ;;
+      'configmap jsonpath={.data.ca\.crt}') cat "$object" ;;
+      *) exit 1 ;;
+    esac
     ;;
   "ate admin")
     # The real kubectl finds the plugin on PATH.
     command -v kubectl-ate >/dev/null || { echo "unknown command ate" >&2; exit 1; }
-    touch "$BOX/cluster/secret.$namespace.$name"
+    echo generation-1 >"$BOX/cluster/secret.$namespace.$name"
     ;;
   "create secret")
     [ "$3" = generic ] || exit 1
@@ -69,8 +78,18 @@ case "$1 $2" in
     cp "$from" "$BOX/created/$4"
     ;;
   "create configmap")
-    touch "$BOX/cluster/configmap.$namespace.$3"
+    if [[ " $* " == *" --dry-run=client "* ]]; then
+      echo "manifest configmap.$namespace.$3"
+      cat "$from"
+      exit 0
+    fi
+    cp "$from" "$BOX/cluster/configmap.$namespace.$3"
     cp "$from" "$BOX/created/$3"
+    ;;
+  "replace --namespace")
+    read -r _ object <"$file"
+    [ "${object%.*}" = "configmap.$namespace" ] && [ -e "$BOX/cluster/$object" ] || exit 1
+    tail -n +2 "$file" >"$BOX/cluster/$object"
     ;;
   *) exit 1 ;;
 esac
@@ -149,8 +168,44 @@ pki_second_run_changes_nothing() {
   : >"$box/kubectl.log"
   run_pki
   check "seconde exécution" equals "$?" 0
-  check "lecture des huit objets" equals "$(count '^get ' "$box/kubectl.log")" 8
+  # The eight objects, then the two certificates it compares.
+  check "dix lectures" equals "$(count '^get ' "$box/kubectl.log")" 10
   check "aucun autre appel" equals "$(count '^get ' "$box/kubectl.log")" "$(count '' "$box/kubectl.log")"
+}
+
+# The namespace of a pool can be deleted without the copy the gateway reads.
+pki_replaces_a_stale_copy_for_the_gateway() {
+  local copy="$box/cluster/configmap.agentgateway-system.substrate-service-dns-ca"
+  local pool="$box/cluster/secret.podcertificate-controller-system.service-dns-ca-pool"
+  run_pki
+  check "première exécution" equals "$?" 0
+  local object
+  for object in "$box/cluster/"secret.*; do echo generation-2 >"$object"; done
+  : >"$box/kubectl.log"
+  run_pki
+  check "seconde exécution" equals "$?" 0
+  check "copie du certificat courant" equals "$(cat "$copy")" \
+    "$(printf -- '-----BEGIN CERTIFICATE-----\nservice-dns-ca-pool\ngeneration-2')"
+  check "une seule écriture" equals \
+    "$(grep -vE '^get |--dry-run=client' "$box/kubectl.log" | cut -d' ' -f1-3)" "replace --namespace agentgateway-system"
+  check "pool jamais remplacé" equals "$(cat "$pool")" generation-2
+  check "remplacement affiché" grep -qF "substrate-service-dns-ca : remplacé" "$box/out.log"
+}
+
+# A copy or a pool that cannot be read is not a different one.
+pki_replaces_no_copy_when_a_certificate_cannot_be_read() {
+  run_pki
+  check "première exécution" equals "$?" 0
+  local copy="$box/cluster/configmap.agentgateway-system.substrate-service-dns-ca" refused
+  echo stale >"$copy"
+  for refused in '^get configmap .*jsonpath' '^get secret service-dns-ca-pool .*jsonpath'; do
+    : >"$box/kubectl.log"
+    run_pki KUBECTL_FAILS="$refused"
+    check "$refused : code non nul" [ "$?" -ne 0 ]
+    check "$refused : appel refusé atteint" equals "$(count "$refused" "$box/kubectl.log")" 1
+    check "$refused : aucune écriture" equals "$(count '^(create|replace|ate) ' "$box/kubectl.log")" 0
+  done
+  check "copie intacte" equals "$(cat "$copy")" stale
 }
 
 pki_creates_only_what_is_missing() {
@@ -170,7 +225,7 @@ pki_stops_on_a_wrong_checksum() {
 
 # An unreadable object is not a missing one.
 pki_creates_nothing_when_the_api_refuses_to_answer() {
-  run_pki KUBECTL_FAILS=1
+  run_pki KUBECTL_FAILS=.
   check "code non nul" [ "$?" -ne 0 ]
   check "arrêt au premier appel" equals "$(count '' "$box/kubectl.log")" 1
 }
@@ -257,6 +312,8 @@ db_prep_stops_at_the_first_failure() {
 tests=(
   pki_creates_every_object_on_an_empty_cluster
   pki_second_run_changes_nothing
+  pki_replaces_a_stale_copy_for_the_gateway
+  pki_replaces_no_copy_when_a_certificate_cannot_be_read
   pki_creates_only_what_is_missing
   pki_stops_on_a_wrong_checksum
   pki_creates_nothing_when_the_api_refuses_to_answer

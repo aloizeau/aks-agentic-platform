@@ -1,8 +1,9 @@
-{{- /* RBAC cannot restrict "create" by name: hence a separate rule. */ -}}
+{{- /* RBAC cannot restrict "create" by name: hence a separate rule.
+"update" only on the copy that agentgateway reads: an authority is never replaced. */ -}}
 {{- range $i, $role := list
-  (dict "namespace" "ate-system" "resource" "secrets" "names" "actor-id-jwt-pool, actor-id-ca-pool, egress-mitm-ca-pool, actor-id-ca-certs")
-  (dict "namespace" "podcertificate-controller-system" "resource" "secrets" "names" "service-dns-ca-pool, pod-identity-ca-pool, postgres-ca-pool")
-  (dict "namespace" "agentgateway-system" "resource" "configmaps" "names" "substrate-service-dns-ca")
+  (dict "namespace" "ate-system" "resource" "secrets" "names" "actor-id-jwt-pool, actor-id-ca-pool, egress-mitm-ca-pool, actor-id-ca-certs" "verbs" "get")
+  (dict "namespace" "podcertificate-controller-system" "resource" "secrets" "names" "service-dns-ca-pool, pod-identity-ca-pool, postgres-ca-pool" "verbs" "get")
+  (dict "namespace" "agentgateway-system" "resource" "configmaps" "names" "substrate-service-dns-ca" "verbs" "get, update")
 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -17,7 +18,7 @@ rules:
   - apiGroups: [""]
     resources: [{{ $role.resource }}]
     resourceNames: [{{ $role.names }}]
-    verbs: [get]
+    verbs: [{{ $role.verbs }}]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
