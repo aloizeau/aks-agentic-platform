@@ -38,6 +38,10 @@ locals {
       tenantId      = local.azure.tenant_id
     } if m != null
   ]
+
+  published_models = [
+    for model in concat(local.foundry_models, local.local_models, local.scaleway_models) : model.publishedName
+  ]
 }
 
 resource "helm_release" "models" {

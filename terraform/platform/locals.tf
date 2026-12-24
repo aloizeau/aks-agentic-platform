@@ -10,4 +10,5 @@ locals {
   # its Gateway.
   gateway_namespace = "agentgateway-system"
   gateway_name      = "ai-gateway"
+  gateway_base_url  = "http://${local.gateway_name}.${local.gateway_namespace}.svc.cluster.local/v1"
 }

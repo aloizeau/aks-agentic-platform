@@ -1,0 +1,194 @@
+suite: LibreChat support
+release:
+  name: librechat-support
+  namespace: librechat
+set:
+  keyVaultUrl: https://kv-test.vault.azure.net/
+  tenantId: aaaaaaaa-0000-0000-0000-000000000001
+  identityClientId: bbbbbbbb-0000-0000-0000-000000000002
+tests:
+  - it: names the ServiceAccount as phase 1 expects, with the client ID only
+    template: serviceaccount.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ServiceAccount
+      - equal:
+          path: metadata
+          value:
+            name: keyvault-reader
+            namespace: librechat
+            annotations:
+              azure.workload.identity/client-id: bbbbbbbb-0000-0000-0000-000000000002
+
+  - it: reads Key Vault with that ServiceAccount
+    template: secretstore.yaml
+    asserts:
+      - isKind:
+          of: SecretStore
+      - isAPIVersion:
+          of: external-secrets.io/v1
+      - equal:
+          path: metadata
+          value:
+            name: key-vault
+            namespace: librechat
+      - equal:
+          path: spec
+          value:
+            provider:
+              azurekv:
+                authType: WorkloadIdentity
+                vaultUrl: https://kv-test.vault.azure.net/
+                tenantId: aaaaaaaa-0000-0000-0000-000000000001
+                serviceAccountRef:
+                  name: keyvault-reader
+
+  - it: fills the environment Secret from seven Key Vault secrets
+    template: externalsecret-env.yaml
+    asserts:
+      - isKind:
+          of: ExternalSecret
+      - isAPIVersion:
+          of: external-secrets.io/v1
+      - equal:
+          path: metadata
+          value:
+            name: librechat-credentials-env
+            namespace: librechat
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef:
+              kind: SecretStore
+              name: key-vault
+            target:
+              name: librechat-credentials-env
+              creationPolicy: Owner
+            data:
+              - secretKey: CREDS_KEY
+                remoteRef:
+                  key: librechat-creds-key
+              - secretKey: CREDS_IV
+                remoteRef:
+                  key: librechat-creds-iv
+              - secretKey: JWT_SECRET
+                remoteRef:
+                  key: librechat-jwt-secret
+              - secretKey: JWT_REFRESH_SECRET
+                remoteRef:
+                  key: librechat-jwt-refresh-secret
+              - secretKey: MEILI_MASTER_KEY
+                remoteRef:
+                  key: librechat-meili-key
+              - secretKey: OPENID_SESSION_SECRET
+                remoteRef:
+                  key: librechat-session-secret
+              - secretKey: OPENID_CLIENT_SECRET
+                remoteRef:
+                  key: librechat-oidc-client-secret
+
+  - it: gives MongoDB its root password under the key its chart reads
+    template: externalsecret-mongodb.yaml
+    asserts:
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: metadata
+          value:
+            name: librechat-mongodb
+            namespace: librechat
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef:
+              kind: SecretStore
+              name: key-vault
+            target:
+              name: librechat-mongodb
+              creationPolicy: Owner
+            data:
+              - secretKey: mongodb-root-password
+                remoteRef:
+                  key: librechat-mongodb-root-password
+
+  - it: publishes nothing without a public host
+    template: httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: publishes LibreChat over HTTPS only, and tells it so
+    template: httproute.yaml
+    set:
+      chatHost: chat.example.org
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: HTTPRoute
+      - isAPIVersion:
+          of: gateway.networking.k8s.io/v1
+      - equal:
+          path: metadata
+          value:
+            name: librechat
+            namespace: librechat
+      - equal:
+          path: spec
+          value:
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: Gateway
+                name: public-gateway
+                namespace: agentgateway-system
+                sectionName: https-chat
+            hostnames:
+              - chat.example.org
+            rules:
+              - matches:
+                  - path:
+                      type: PathPrefix
+                      value: /
+                filters:
+                  - type: RequestHeaderModifier
+                    requestHeaderModifier:
+                      set:
+                        - name: X-Forwarded-Proto
+                          value: https
+                backendRefs:
+                  - name: librechat
+                    port: 3080
+
+  - it: refuses a URL as the public host
+    template: httproute.yaml
+    set:
+      chatHost: https://chat.example.org
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/chatHost'"
+
+  - it: refuses values that are not a vault URL or a GUID
+    template: secretstore.yaml
+    set:
+      keyVaultUrl: kv-test
+      tenantId: ""
+      identityClientId: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/keyVaultUrl'"
+      - failedTemplate:
+          errorPattern: "at '/tenantId'"
+      - failedTemplate:
+          errorPattern: "at '/identityClientId'"
+
+  - it: refuses an unknown value
+    template: secretstore.yaml
+    set:
+      clientSecret: x
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'clientSecret' not allowed"

@@ -326,13 +326,16 @@ run "nothing_public_when_the_state_has_no_public_outputs" {
         resource_group_name  = "rg-agtevt"
         cluster_name         = "aks-agtevt"
         gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
-        models               = {}
+        models               = { gpt-light = { deployment = "gpt-light" } }
         foundry_account_name = "aif-agtevt"
         foundry_project_name = "proj-agtevt"
         workload_identities = {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
         }
       }
     }
@@ -361,16 +364,19 @@ run "public_gateway_follows_public_hosts" {
         resource_group_name  = "rg-agtevt"
         cluster_name         = "aks-agtevt"
         gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
         public_hosts         = { chat = "agents.example.org" }
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
-        models               = {}
+        models               = { gpt-light = { deployment = "gpt-light" } }
         foundry_account_name = "aif-agtevt"
         foundry_project_name = "proj-agtevt"
         workload_identities = {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
         }
       }
     }
@@ -397,6 +403,23 @@ run "public_gateway_follows_public_hosts" {
       kubernetes_labels.public_gateway_namespace[0].labels == tomap({ "agentic.io/public" = "true" })
     )
     error_message = "The Gateway namespace must be allowed to attach routes to the public Gateway."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.librechat_support.values[0]).chatHost == "agents.example.org" &&
+      yamldecode(helm_release.librechat.values[0]).librechat.configEnv.DOMAIN_CLIENT == "https://agents.example.org" &&
+      yamldecode(helm_release.librechat.values[0]).librechat.configEnv.DOMAIN_SERVER == "https://agents.example.org"
+    )
+    error_message = "LibreChat must be routed and must build its links on the public chat host."
+  }
+  assert {
+    condition = (
+      length(kubernetes_labels.librechat_namespace) == 1 &&
+      kubernetes_labels.librechat_namespace[0].kind == "Namespace" &&
+      kubernetes_labels.librechat_namespace[0].metadata[0].name == "librechat" &&
+      kubernetes_labels.librechat_namespace[0].labels == tomap({ "agentic.io/public" = "true" })
+    )
+    error_message = "The librechat namespace must be allowed to attach its route to the public Gateway."
   }
 }
 
@@ -450,6 +473,8 @@ run "published_names_survive_the_model_fallback" {
         resource_group_name  = "rg-agtevt"
         cluster_name         = "aks-agtevt"
         gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
         foundry_account_name = "aif-agtevt"
         foundry_project_name = "proj-agtevt"
@@ -461,6 +486,7 @@ run "published_names_survive_the_model_fallback" {
         workload_identities = {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
         }
       }
     }
@@ -529,6 +555,8 @@ run "other_aliases_follow_in_order" {
         resource_group_name  = "rg-agtevt"
         cluster_name         = "aks-agtevt"
         gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
         foundry_account_name = "aif-agtevt"
         foundry_project_name = "proj-agtevt"
@@ -541,6 +569,7 @@ run "other_aliases_follow_in_order" {
         workload_identities = {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
         }
       }
     }
@@ -550,4 +579,212 @@ run "other_aliases_follow_in_order" {
     condition     = jsonencode(output.published_models) == jsonencode(["gpt-high (foundry)", "gpt-light (foundry)", "audio (foundry)", "embed (foundry)"])
     error_message = "The three known aliases come first, then the others sorted."
   }
+}
+
+run "librechat_support_release" {
+  command = plan
+
+  assert {
+    condition = (
+      helm_release.librechat_support.name == "librechat-support" &&
+      helm_release.librechat_support.namespace == "librechat" &&
+      helm_release.librechat_support.create_namespace == true &&
+      helm_release.librechat_support.repository == null &&
+      endswith(helm_release.librechat_support.chart, "/charts/librechat-support") &&
+      helm_release.librechat_support.version == yamldecode(file("${helm_release.librechat_support.chart}/Chart.yaml")).version &&
+      helm_release.librechat_support.wait == true &&
+      helm_release.librechat_support.atomic == true
+    )
+    error_message = "librechat-support must install the local chart, at its version, and create the librechat namespace."
+  }
+  assert {
+    condition = jsonencode(yamldecode(helm_release.librechat_support.values[0])) == jsonencode({
+      keyVaultUrl      = "https://kv-agtevt.vault.azure.net/"
+      tenantId         = "00000000-0000-0000-0000-000000000000"
+      identityClientId = "11111111-0000-0000-0000-000000000003"
+      chatHost         = ""
+    })
+    error_message = "The chart must get the vault, the tenant and the librechat identity of phase 1, and no host."
+  }
+  assert {
+    condition     = length(kubernetes_labels.librechat_namespace) == 0
+    error_message = "Without public_hosts the librechat namespace is not opened to the public Gateway."
+  }
+}
+
+run "librechat_release" {
+  command = plan
+
+  assert {
+    condition = (
+      helm_release.librechat.name == "librechat" &&
+      helm_release.librechat.namespace == "librechat" &&
+      helm_release.librechat.repository == "oci://ghcr.io/librechat-ai/librechat-chart" &&
+      helm_release.librechat.chart == "librechat" &&
+      helm_release.librechat.version == "3.2.4" &&
+      helm_release.librechat.wait == true &&
+      helm_release.librechat.timeout == 600
+    )
+    error_message = "LibreChat must be the official chart 3.2.4, given ten minutes to start."
+  }
+  # A plan does not show depends_on: read it in the body of the resource.
+  assert {
+    condition = strcontains(
+      split("\n}\n", split("resource \"helm_release\" \"${helm_release.librechat.name}\" {", file("librechat.tf"))[1])[0],
+      "depends_on = [helm_release.librechat_support]",
+    )
+    error_message = "LibreChat must come after the release that creates its Secrets."
+  }
+  # Without configEnv and configYamlContent, checked below.
+  assert {
+    condition = jsonencode(merge(yamldecode(helm_release.librechat.values[0]), { librechat = null })) == jsonencode({
+      fullnameOverride  = "librechat"
+      global            = { librechat = { existingSecretName = "librechat-credentials-env" } }
+      ingress           = { enabled = false }
+      librechat         = null
+      librechat-rag-api = { enabled = false }
+      meilisearch       = { auth = { existingMasterKeySecret = "librechat-credentials-env" } }
+      mongodb           = { auth = { existingSecret = "librechat-mongodb" } }
+      updateStrategy    = { type = "Recreate" }
+    })
+    error_message = "The chart must read the two Secrets, name its Service librechat, and have no ingress nor RAG."
+  }
+  assert {
+    condition = yamldecode(helm_release.librechat.values[0]).librechat.configEnv == {
+      DOMAIN_CLIENT             = "http://localhost:3080"
+      DOMAIN_SERVER             = "http://localhost:3080"
+      ALLOW_EMAIL_LOGIN         = "false"
+      ALLOW_REGISTRATION        = "false"
+      ALLOW_SOCIAL_LOGIN        = "true"
+      ALLOW_SOCIAL_REGISTRATION = "true"
+      OPENID_ISSUER             = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0"
+      OPENID_CLIENT_ID          = "33333333-0000-0000-0000-000000000002"
+      OPENID_CALLBACK_URL       = "/oauth/openid/callback"
+      OPENID_SCOPE              = "openid profile email offline_access api://33333333-0000-0000-0000-000000000001/agents.invoke"
+      OPENID_AUDIENCE           = "33333333-0000-0000-0000-000000000001"
+      OPENID_REUSE_TOKENS       = "true"
+      OPENID_AUTO_REDIRECT      = "true"
+      OPENID_USERNAME_CLAIM     = "preferred_username"
+    }
+    error_message = "LibreChat must sign users in with Entra ID only, on localhost without public_hosts. No secret belongs here."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.librechat.values[0]).librechat.configEnv.OPENID_AUDIENCE ==
+      yamldecode(helm_release.gateway.values[0]).gatewayApiAudience
+    )
+    error_message = "LibreChat and the JWT policy of the gateway must expect the same audience."
+  }
+  assert {
+    condition = contains(
+      split(" ", yamldecode(helm_release.librechat.values[0]).librechat.configEnv.OPENID_SCOPE),
+      data.terraform_remote_state.azure.outputs.gateway_scope,
+    )
+    error_message = "LibreChat must request the gateway scope: the access token is for Microsoft Graph otherwise."
+  }
+}
+
+run "librechat_yaml" {
+  command = plan
+
+  # The whole file: one endpoint, the gateway, with the token of the user.
+  assert {
+    condition = jsonencode(yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent)) == jsonencode({
+      version = "1.3.19"
+      cache   = true
+      endpoints = {
+        custom = [{
+          name    = "Passerelle"
+          apiKey  = "unused"
+          baseURL = output.gateway_base_url
+          headers = { Authorization = "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}" }
+          models = {
+            fetch   = true
+            default = output.published_models
+          }
+          titleConvo        = true
+          titleModel        = "gpt-light (foundry)"
+          modelDisplayLabel = "Passerelle"
+        }]
+      }
+    })
+    error_message = "librechat.yaml must hold one endpoint: the internal gateway, called with the access token of the user."
+  }
+  assert {
+    condition = !can(regex(
+      "services\\.ai\\.azure\\.com|openai\\.azure\\.com",
+      yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent,
+    ))
+    error_message = "LibreChat must never call Foundry directly."
+  }
+  assert {
+    condition = contains(
+      output.published_models,
+      yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).endpoints.custom[0].titleModel,
+    )
+    error_message = "Titles must come from a model the gateway publishes."
+  }
+}
+
+run "librechat_title_model_without_gpt_light" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        models               = { gpt-medium = { deployment = "gpt-medium" }, gpt-high = { deployment = "gpt-high" } }
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).endpoints.custom[0].titleModel == "gpt-high (foundry)"
+    error_message = "Without gpt-light, titles must come from the first published model."
+  }
+}
+
+run "librechat_needs_a_published_model" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        models               = {}
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+        }
+      }
+    }
+  }
+
+  expect_failures = [helm_release.librechat]
 }

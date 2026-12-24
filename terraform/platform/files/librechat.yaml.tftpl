@@ -1,0 +1,20 @@
+# CONFIG_VERSION of LibreChat v0.8.9.
+version: "1.3.19"
+cache: true
+endpoints:
+  custom:
+    # The only way to the models: the internal gateway, called as the signed-in
+    # user. The ID token would not do, its audience is LibreChat itself.
+    - name: Passerelle
+      # Must not be empty. The Authorization header below replaces it.
+      apiKey: unused
+      baseURL: ${jsonencode(base_url)}
+      headers:
+        Authorization: "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}"
+      models:
+        # The list comes from the gateway; "default" shows if it does not answer.
+        fetch: true
+        default: ${jsonencode(models)}
+      titleConvo: true
+      titleModel: ${jsonencode(title_model)}
+      modelDisplayLabel: Passerelle

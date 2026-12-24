@@ -1,0 +1,8 @@
+apiVersion: v2
+name: librechat-support
+description: What the official LibreChat chart needs next to it, its Secrets read from Key Vault and its route on the public gateway.
+type: application
+# Bump it with every template change: Terraform compares the version and the
+# values, not the templates. librechat.tf pins the same.
+version: 0.1.0
+appVersion: "0.8.9"

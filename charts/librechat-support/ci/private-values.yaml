@@ -1,0 +1,3 @@
+# Fake values: LibreChat reached from inside the cluster only.
+keyVaultUrl: https://kv-example.vault.azure.net/
+chatHost: ""

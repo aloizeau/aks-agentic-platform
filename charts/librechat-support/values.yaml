@@ -1,0 +1,10 @@
+# terraform/platform/librechat.tf sets every value. The placeholders below only
+# let "helm lint" and "helm template" run on the chart alone.
+
+keyVaultUrl: https://placeholder.vault.azure.net/
+tenantId: 00000000-0000-0000-0000-000000000000
+# Client ID of the managed identity that reads the secrets of LibreChat.
+identityClientId: 00000000-0000-0000-0000-000000000000
+
+# Public host name of LibreChat. Empty: no route on the public gateway.
+chatHost: ""
