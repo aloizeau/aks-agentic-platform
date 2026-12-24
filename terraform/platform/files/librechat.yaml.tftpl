@@ -18,3 +18,20 @@ endpoints:
       titleConvo: true
       titleModel: ${jsonencode(title_model)}
       modelDisplayLabel: Passerelle
+%{ if kagent_enabled ~}
+# The platform's agents, as MCP tools. The gateway checks the token and lets
+# only the listing and the calling of agents through.
+mcpSettings:
+  # Private addresses are blocked unless listed here, as host:port.
+  allowedAddresses:
+    - ${jsonencode("${gateway_host}:80")}
+mcpServers:
+  kagent:
+    type: streamable-http
+    url: ${jsonencode("http://${gateway_host}/mcp")}
+    headers:
+      Authorization: "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}"
+    # Milliseconds: an agent answers in one piece.
+    timeout: 300000
+    serverInstructions: "Ces outils listent les agents de la plateforme et envoient une question à l'un d'eux."
+%{ endif ~}

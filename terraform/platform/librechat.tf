@@ -102,6 +102,9 @@ resource "helm_release" "librechat" {
         base_url    = local.gateway_base_url
         models      = local.published_models
         title_model = local.librechat_title_model
+        # The agents, behind the same gateway as the models.
+        kagent_enabled = var.kagent_enabled
+        gateway_host   = "${local.gateway_name}.${local.gateway_namespace}.svc.cluster.local"
       })
     }
 
@@ -119,7 +122,8 @@ resource "helm_release" "librechat" {
   atomic  = true
   timeout = 600
 
-  depends_on = [helm_release.librechat_support]
+  # The agents, and the gateway route to them, before LibreChat lists them.
+  depends_on = [helm_release.librechat_support, helm_release.agents]
 
   lifecycle {
     precondition {

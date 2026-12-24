@@ -720,9 +720,9 @@ run "librechat_release" {
   assert {
     condition = strcontains(
       split("\n}\n", split("resource \"helm_release\" \"${helm_release.librechat.name}\" {", file("librechat.tf"))[1])[0],
-      "depends_on = [helm_release.librechat_support]",
+      "depends_on = [helm_release.librechat_support, helm_release.agents]",
     )
-    error_message = "LibreChat must come after the release that creates its Secrets."
+    error_message = "LibreChat must come after the release that creates its Secrets, and after the agents it offers."
   }
   # Without configEnv and configYamlContent, checked below.
   assert {
@@ -779,7 +779,8 @@ run "librechat_release" {
 run "librechat_yaml" {
   command = plan
 
-  # The whole file: one endpoint, the gateway, with the token of the user.
+  # The whole file: one endpoint, the gateway, with the token of the user, and
+  # the agents as one MCP server behind the same gateway.
   assert {
     condition = jsonencode(yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent)) == jsonencode({
       version = "1.3.19"
@@ -799,8 +800,20 @@ run "librechat_yaml" {
           modelDisplayLabel = "Passerelle"
         }]
       }
+      mcpSettings = {
+        allowedAddresses = ["ai-gateway.agentgateway-system.svc.cluster.local:80"]
+      }
+      mcpServers = {
+        kagent = {
+          type               = "streamable-http"
+          url                = "http://ai-gateway.agentgateway-system.svc.cluster.local/mcp"
+          headers            = { Authorization = "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}" }
+          timeout            = 300000
+          serverInstructions = "Ces outils listent les agents de la plateforme et envoient une question à l'un d'eux."
+        }
+      }
     })
-    error_message = "librechat.yaml must hold one endpoint: the internal gateway, called with the access token of the user."
+    error_message = "librechat.yaml must hold one endpoint and one MCP server: the internal gateway, called with the access token of the user."
   }
   assert {
     condition = !can(regex(
@@ -815,6 +828,69 @@ run "librechat_yaml" {
       yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).endpoints.custom[0].titleModel,
     )
     error_message = "Titles must come from a model the gateway publishes."
+  }
+}
+
+run "librechat_reaches_the_agents_through_the_gateway" {
+  command = plan
+
+  assert {
+    condition = (
+      yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).mcpServers.kagent.type == "streamable-http" &&
+      yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).mcpServers.kagent.url ==
+      "${trimsuffix(output.gateway_base_url, "/v1")}/mcp"
+    )
+    error_message = "LibreChat must reach the agents at /mcp on the internal gateway."
+  }
+  assert {
+    condition     = yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).mcpServers.kagent.headers == { Authorization = "Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}" }
+    error_message = "The MCP calls must carry the access token of the signed-in user, and nothing else."
+  }
+  # Milliseconds: an agent answers in one piece, after all its model and tool calls.
+  assert {
+    condition     = yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).mcpServers.kagent.timeout == 300000
+    error_message = "A call to an agent must be given five minutes."
+  }
+  # LibreChat blocks private addresses unless host:port is listed here.
+  assert {
+    condition = jsonencode(yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).mcpSettings) == jsonencode({
+      allowedAddresses = ["${trimsuffix(trimprefix(output.gateway_base_url, "http://"), "/v1")}:80"]
+    })
+    error_message = "The gateway, and only it, must be exempted from the private address block."
+  }
+}
+
+run "librechat_has_no_mcp_server_when_kagent_is_disabled" {
+  command = plan
+
+  variables {
+    kagent_enabled = false
+  }
+
+  assert {
+    condition     = jsonencode(keys(yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent))) == jsonencode(["cache", "endpoints", "version"])
+    error_message = "With kagent_enabled = false librechat.yaml must hold no MCP setting."
+  }
+  assert {
+    condition = (
+      !strcontains(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent, "mcp") &&
+      endswith(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent, "modelDisplayLabel: Passerelle\n")
+    )
+    error_message = "With kagent_enabled = false the file must end as it did without agents."
+  }
+}
+
+# The gateway checks the token and filters the tools: going around it would
+# expose every tool of kagent.
+run "the_mcp_url_is_never_the_kagent_service" {
+  command = plan
+
+  assert {
+    condition = (
+      strcontains(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent, "/mcp") &&
+      !strcontains(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent, "kagent-controller")
+    )
+    error_message = "LibreChat must never call the kagent controller directly."
   }
 }
 
