@@ -1,0 +1,196 @@
+suite: Public gateway
+release:
+  name: gateway
+  namespace: agentgateway-system
+set:
+  public:
+    enabled: true
+    chatHost: chat.example.org
+    publicIpName: pip-example
+    publicIpResourceGroup: rg-example
+    acmeEmail: ops.example.org
+    gatewayClientId: dddddddd-0000-0000-0000-000000000004
+tests:
+  - it: renders nothing public by default
+    templates:
+      - parameters-public.yaml
+      - gateway-public.yaml
+      - cluster-issuer.yaml
+    set:
+      public:
+        enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: publishes the proxy on the static IP, probed over TCP
+    template: parameters-public.yaml
+    asserts:
+      - isKind:
+          of: AgentgatewayParameters
+      - equal:
+          path: metadata.name
+          value: public-gateway
+      - equal:
+          path: metadata.namespace
+          value: agentgateway-system
+      # The whole spec: no price list, this gateway serves no model.
+      - equal:
+          path: spec
+          value:
+            service:
+              metadata:
+                annotations:
+                  service.beta.kubernetes.io/azure-pip-name: pip-example
+                  service.beta.kubernetes.io/azure-load-balancer-resource-group: rg-example
+                  service.beta.kubernetes.io/azure-load-balancer-health-probe-protocol: tcp
+              spec:
+                type: LoadBalancer
+            serviceAccount:
+              metadata:
+                annotations:
+                  azure.workload.identity/client-id: dddddddd-0000-0000-0000-000000000004
+            deployment:
+              spec:
+                template:
+                  metadata:
+                    labels:
+                      azure.workload.identity/use: "true"
+
+  - it: names the gateway as phase 1 expects and asks for its certificate
+    template: gateway-public.yaml
+    asserts:
+      - isKind:
+          of: Gateway
+      - equal:
+          path: metadata.name
+          value: public-gateway
+      - equal:
+          path: metadata.namespace
+          value: agentgateway-system
+      - equal:
+          path: metadata.annotations
+          value:
+            cert-manager.io/cluster-issuer: letsencrypt
+      - equal:
+          path: spec.gatewayClassName
+          value: agentgateway
+      - equal:
+          path: spec.infrastructure.parametersRef
+          value:
+            group: agentgateway.dev
+            kind: AgentgatewayParameters
+            name: public-gateway
+
+  - it: listens on HTTP and on HTTPS for the chat, for HTTPRoutes of labelled namespaces only
+    template: gateway-public.yaml
+    asserts:
+      - equal:
+          path: spec.listeners
+          value:
+            - name: http
+              protocol: HTTP
+              port: 80
+              allowedRoutes:
+                namespaces:
+                  from: Selector
+                  selector:
+                    matchLabels:
+                      agentic.io/public: "true"
+                kinds:
+                  - group: gateway.networking.k8s.io
+                    kind: HTTPRoute
+            - name: https-chat
+              protocol: HTTPS
+              port: 443
+              hostname: chat.example.org
+              tls:
+                mode: Terminate
+                certificateRefs:
+                  - kind: Secret
+                    name: public-chat-tls
+              allowedRoutes:
+                namespaces:
+                  from: Selector
+                  selector:
+                    matchLabels:
+                      agentic.io/public: "true"
+                kinds:
+                  - group: gateway.networking.k8s.io
+                    kind: HTTPRoute
+
+  - it: proves the domain over HTTP-01 through the http listener
+    template: cluster-issuer.yaml
+    asserts:
+      - isKind:
+          of: ClusterIssuer
+      - equal:
+          path: metadata.name
+          value: letsencrypt
+      - notExists:
+          path: metadata.namespace
+      - equal:
+          path: spec.acme
+          value:
+            server: https://acme-v02.api.letsencrypt.org/directory
+            email: ops.example.org
+            privateKeySecretRef:
+              name: letsencrypt-account-key
+            solvers:
+              - http01:
+                  gatewayHTTPRoute:
+                    parentRefs:
+                      - group: gateway.networking.k8s.io
+                        kind: Gateway
+                        name: public-gateway
+                        namespace: agentgateway-system
+                        sectionName: http
+
+  # Every template of the chart: the ACME challenge and LibreChat's own sign-in
+  # must get through.
+  - it: puts no policy on the public gateway
+    documentSelector:
+      path: kind
+      value: AgentgatewayPolicy
+      matchMany: true
+      skipEmptyTemplates: true
+    asserts:
+      - notContains:
+          path: spec.targetRefs
+          content:
+            name: public-gateway
+          any: true
+
+  - it: refuses public exposure without an ACME e-mail
+    template: cluster-issuer.yaml
+    set:
+      public.acmeEmail: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/public/acmeEmail': minLength: got 0, want 1"
+
+  - it: refuses public exposure with a missing value
+    template: cluster-issuer.yaml
+    set:
+      public:
+        acmeEmail: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'acmeEmail'"
+
+  - it: refuses public exposure without a chat host, an IP or its resource group
+    template: cluster-issuer.yaml
+    set:
+      public.chatHost: ""
+      public.publicIpName: ""
+      public.publicIpResourceGroup: ""
+      public.gatewayClientId: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/public/chatHost'"
+      - failedTemplate:
+          errorPattern: "at '/public/publicIpName'"
+      - failedTemplate:
+          errorPattern: "at '/public/publicIpResourceGroup'"
+      - failedTemplate:
+          errorPattern: "at '/public/gatewayClientId'"

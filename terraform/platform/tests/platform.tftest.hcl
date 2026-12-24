@@ -299,3 +299,95 @@ run "model_prices_are_decimal_strings" {
 
   expect_failures = [var.model_prices]
 }
+
+run "nothing_public_without_hosts" {
+  command = plan
+
+  assert {
+    condition     = yamldecode(helm_release.gateway.values[0]).public.enabled == false
+    error_message = "Without public_hosts the chart must render nothing public."
+  }
+  assert {
+    condition     = length(kubernetes_labels.public_gateway_namespace) == 0
+    error_message = "Without public_hosts no namespace is opened to the public Gateway."
+  }
+}
+
+# A state file does not keep a null output: the attributes are then missing.
+run "nothing_public_when_the_state_has_no_public_outputs" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.gateway.values[0]).public.enabled == false &&
+      yamldecode(helm_release.gateway.values[0]).public.chatHost == "" &&
+      yamldecode(helm_release.gateway.values[0]).public.publicIpName == "" &&
+      yamldecode(helm_release.gateway.values[0]).public.acmeEmail == ""
+    )
+    error_message = "Missing public outputs must give empty strings, which the chart accepts when disabled."
+  }
+}
+
+run "public_gateway_follows_public_hosts" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        public_hosts         = { chat = "agents.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = yamldecode(helm_release.gateway.values[0]).public == {
+      enabled               = true
+      chatHost              = "agents.example.org"
+      publicIpName          = "pip-agtevt"
+      publicIpResourceGroup = "rg-agtevt"
+      acmeEmail             = "acme@example.org"
+      gatewayClientId       = "11111111-0000-0000-0000-000000000002"
+    }
+    error_message = "The chart must get the chat host, the static IP and its group, the ACME e-mail and the public identity of phase 1."
+  }
+  # cert-manager creates the challenge route next to the Certificate, in the
+  # Gateway namespace.
+  assert {
+    condition = (
+      length(kubernetes_labels.public_gateway_namespace) == 1 &&
+      kubernetes_labels.public_gateway_namespace[0].kind == "Namespace" &&
+      kubernetes_labels.public_gateway_namespace[0].metadata[0].name == "agentgateway-system" &&
+      kubernetes_labels.public_gateway_namespace[0].labels == tomap({ "agentic.io/public" = "true" })
+    )
+    error_message = "The Gateway namespace must be allowed to attach routes to the public Gateway."
+  }
+}

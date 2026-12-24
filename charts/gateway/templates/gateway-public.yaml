@@ -1,0 +1,47 @@
+{{- if .Values.public.enabled -}}
+# No policy targets this Gateway: the applications behind it sign users in
+# themselves, and the ACME challenge must get through.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  # Imposed by phase 1, see parameters-public.yaml.
+  name: public-gateway
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # One certificate per HTTPS listener, in the Secret it refers to.
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: public-gateway
+  listeners:
+    # The ACME challenge route is created next to the Certificate, in this
+    # namespace: Terraform labels it too.
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes: &public-routes
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              agentic.io/public: "true"
+        # No AgentgatewayModel: a model attached here would be served to the
+        # Internet without authentication.
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+    - name: https-chat
+      protocol: HTTPS
+      port: 443
+      hostname: {{ .Values.public.chatHost | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: public-chat-tls
+      allowedRoutes: *public-routes
+{{- end }}

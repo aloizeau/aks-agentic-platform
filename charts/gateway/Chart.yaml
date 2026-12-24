@@ -1,8 +1,8 @@
 apiVersion: v2
 name: gateway
-description: Internal model gateway (agentgateway), who may call it, how much, and what it measures.
+description: Internal model gateway (agentgateway), who may call it, how much, what it measures, and the public gateway.
 type: application
 # Bump it with every template change: Terraform compares the version and the
 # values, not the templates. gateway.tf pins the same.
-version: 0.1.0
+version: 0.2.0
 appVersion: "1.8.1"

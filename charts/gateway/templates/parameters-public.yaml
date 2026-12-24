@@ -1,0 +1,30 @@
+{{- if .Values.public.enabled -}}
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: public-gateway
+  namespace: {{ .Release.Namespace }}
+spec:
+  service:
+    metadata:
+      annotations:
+        # The static IP created by phase 1, outside the node resource group.
+        service.beta.kubernetes.io/azure-pip-name: {{ .Values.public.publicIpName | quote }}
+        service.beta.kubernetes.io/azure-load-balancer-resource-group: {{ .Values.public.publicIpResourceGroup | quote }}
+        # An HTTP probe on "/" gets no 200 and marks the nodes unhealthy.
+        service.beta.kubernetes.io/azure-load-balancer-health-probe-protocol: tcp
+    spec:
+      type: LoadBalancer
+  # Named after the Gateway: the subject the federated credential of phase 1
+  # trusts.
+  serviceAccount:
+    metadata:
+      annotations:
+        azure.workload.identity/client-id: {{ .Values.public.gatewayClientId | quote }}
+  deployment:
+    spec:
+      template:
+        metadata:
+          labels:
+            azure.workload.identity/use: "true"
+{{- end }}

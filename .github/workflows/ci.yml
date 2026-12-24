@@ -82,11 +82,14 @@ jobs:
             echo "== $chart"
             helm lint "$chart"
             helm unittest "$chart"
+            # The defaults, then each ci/*.yaml, which turns optional parts on.
             # CustomResourceDefinition has no published schema.
-            helm template "$chart" | kubeconform -strict -summary \
-              -schema-location default \
-              -schema-location 'charts/.schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.json' \
-              -skip CustomResourceDefinition
+            for values in "" "$chart"ci/*.yaml; do
+              helm template "$chart" ${values:+--values "$values"} | kubeconform -strict -summary \
+                -schema-location default \
+                -schema-location 'charts/.schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.json' \
+                -skip CustomResourceDefinition
+            done
           done
 
   powershell:

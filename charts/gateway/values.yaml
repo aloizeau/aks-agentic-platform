@@ -19,3 +19,14 @@ metricsUserLabel: true
 # Model name -> { input, output }, USD per million tokens, as decimal strings.
 # A model that is not listed keeps the price of the catalog built into the proxy.
 modelPrices: {}
+
+public:
+  # true: a second Gateway on the static public IP, with a Let's Encrypt
+  # certificate. The values below are required then.
+  enabled: false
+  chatHost: ""
+  publicIpName: ""
+  publicIpResourceGroup: ""
+  acmeEmail: ""
+  # Client ID of the managed identity of the public proxy.
+  gatewayClientId: ""
