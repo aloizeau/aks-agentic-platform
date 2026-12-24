@@ -52,6 +52,10 @@ jobs:
 
   charts:
     runs-on: ubuntu-latest
+    env:
+      AGENTGATEWAY_VERSION: v1.8.1
+      # Checksum of the CRDs charts/.schemas/fetch-agentgateway.sh downloads.
+      AGENTGATEWAY_CRDS_SHA256: eb4babe81632e7e1b5b3b00dbc872df16302c4a3f159d288526ef442dc67fd0c
     defaults:
       run:
         # An explicit bash has pipefail: a failed helm template fails the step.
@@ -67,6 +71,10 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/kubeconform.tar.gz" https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz
           echo "c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3  $RUNNER_TEMP/kubeconform.tar.gz" | sha256sum -c -
           sudo tar -xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C /usr/local/bin kubeconform
+      - name: Generate the agentgateway schemas
+        run: |
+          python3 -c 'import yaml' || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
+          charts/.schemas/fetch-agentgateway.sh
       - name: Helm lint, unittest and kubeconform
         run: |
           shopt -s nullglob
@@ -74,12 +82,11 @@ jobs:
             echo "== $chart"
             helm lint "$chart"
             helm unittest "$chart"
-            # CustomResourceDefinition has no published schema. The three
-            # agentgateway kinds have none in charts/.schemas: see its README.
+            # CustomResourceDefinition has no published schema.
             helm template "$chart" | kubeconform -strict -summary \
               -schema-location default \
               -schema-location 'charts/.schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.json' \
-              -skip CustomResourceDefinition,AgentgatewayPolicy,AgentgatewayModel,AgentgatewayBackend
+              -skip CustomResourceDefinition
           done
 
   powershell:

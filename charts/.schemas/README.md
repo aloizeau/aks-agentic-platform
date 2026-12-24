@@ -9,11 +9,17 @@ kubeconform validates the custom resources of the local charts against these fil
 | `ClusterIssuer` | cert-manager v1.22.0, `deploy/crds/` |
 | `SecretStore`, `ExternalSecret` | External Secrets Operator v3.0.0, `config/crds/bases/` |
 
-`AgentgatewayPolicy`, `AgentgatewayModel` and `AgentgatewayBackend` have no schema here, and CI skips them. To validate them, generate their schemas into another folder with `--output` and pass that folder to kubeconform with one more `-schema-location`.
+Some upstream schemas are generated at check time rather than committed: `AgentgatewayPolicy`, `AgentgatewayModel` and `AgentgatewayBackend`. `fetch-agentgateway.sh` downloads their CRDs, checks them against a checksum and writes the schemas here, where git ignores them. CI runs it before kubeconform. To do the same locally, with the two values of the `charts` job in `.github/workflows/ci.yml`:
+
+```sh
+AGENTGATEWAY_VERSION=<version> AGENTGATEWAY_CRDS_SHA256=<checksum> charts/.schemas/fetch-agentgateway.sh
+```
+
+For a new agentgateway version, change both values: the checksum is that of the three CRD files, concatenated in the order of the script.
 
 CEL rules (`x-kubernetes-validations`) are not part of JSON Schema: only the API server checks them.
 
-## Regenerate
+## Regenerate the committed schemas
 
 Needs Python 3 with PyYAML, and a checkout of each project at the tag above. From the root of this repository:
 
