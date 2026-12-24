@@ -37,8 +37,45 @@ jobs:
             echo "== $module"
             (cd "$module" && terraform init -backend=false -input=false && terraform test)
           done
+      # fmt above and TFLint below are recursive: they cover platform/ too.
+      - name: Terraform init (platform)
+        working-directory: terraform/platform
+        run: terraform init -backend=false -input=false
+      - name: Terraform validate (platform)
+        working-directory: terraform/platform
+        run: terraform validate
+      - name: Terraform test (platform)
+        working-directory: terraform/platform
+        run: terraform test
       - name: TFLint
         run: tflint --recursive
+
+  charts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # An explicit bash has pipefail: a failed helm template fails the step.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: Install helm-unittest and kubeconform
+        run: |
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.0.3
+          curl -fsSL -o "$RUNNER_TEMP/kubeconform.tar.gz" https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz
+          echo "c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3  $RUNNER_TEMP/kubeconform.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C /usr/local/bin kubeconform
+      - name: Helm lint, unittest and kubeconform
+        run: |
+          shopt -s nullglob
+          for chart in charts/*/; do
+            echo "== $chart"
+            helm lint "$chart"
+            helm unittest "$chart"
+            helm template "$chart" | kubeconform -strict -ignore-missing-schemas -summary
+          done
 
   powershell:
     runs-on: ubuntu-latest

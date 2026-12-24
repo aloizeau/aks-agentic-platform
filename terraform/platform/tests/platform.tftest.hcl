@@ -1,0 +1,149 @@
+# Plan only, against mocked providers and a fake phase 1 state: no Azure nor
+# cluster access.
+mock_provider "azurerm" {}
+mock_provider "helm" {}
+mock_provider "kubernetes" {}
+
+# Every value the platform reads from phase 1: extend it here.
+override_data {
+  target          = data.terraform_remote_state.azure
+  override_during = plan
+  values = {
+    outputs = {
+      tenant_id                = "00000000-0000-0000-0000-000000000000"
+      resource_group_name      = "rg-agtevt"
+      cluster_name             = "aks-agtevt"
+      node_resource_group_name = "rg-agtevt-nodes"
+      location                 = "francecentral"
+      key_vault_name           = "kv-agtevt"
+      key_vault_uri            = "https://kv-agtevt.vault.azure.net/"
+      public_ip_address        = null
+      public_ip_name           = null
+      public_hosts             = null
+      acme_email               = null
+      models = {
+        gpt-high   = { deployment = "gpt-high", model_name = "gpt-6-sol", sku_name = "GlobalStandard" }
+        gpt-medium = { deployment = "gpt-medium", model_name = "gpt-6.1-terra", sku_name = "DataZoneStandard" }
+        gpt-light  = { deployment = "gpt-light", model_name = "gpt-6-luna", sku_name = "DataZoneStandard" }
+      }
+      foundry_account_name = "aif-agtevt"
+      foundry_project_name = "proj-agtevt"
+      workload_identities = {
+        gateway        = { client_id = "11111111-0000-0000-0000-000000000001", principal_id = "11111111-0000-0000-0000-000000000101", name = "id-agtevt-gateway", namespace = "agentgateway-system", service_account = "ai-gateway" }
+        gateway-public = { client_id = "11111111-0000-0000-0000-000000000002", principal_id = "11111111-0000-0000-0000-000000000102", name = "id-agtevt-gateway-public", namespace = "agentgateway-system", service_account = "public-gateway" }
+        librechat      = { client_id = "11111111-0000-0000-0000-000000000003", principal_id = "11111111-0000-0000-0000-000000000103", name = "id-agtevt-librechat", namespace = "librechat", service_account = "keyvault-reader" }
+      }
+      gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+      gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+      librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+    }
+  }
+}
+
+override_data {
+  target          = data.azurerm_kubernetes_cluster.this
+  override_during = plan
+  values = {
+    kube_admin_config = [{
+      host                   = "https://aks-agtevt.example.invalid:443"
+      client_certificate     = "Y2VydA=="
+      client_key             = "a2V5"
+      cluster_ca_certificate = "Y2E="
+      username               = "clusterAdmin"
+      password               = ""
+    }]
+  }
+}
+
+# The nulls and defaults keep a local terraform.tfvars, which terraform test
+# loads too, from changing what is tested.
+variables {
+  subscription_id       = "00000000-0000-0000-0000-000000000000"
+  state_resource_group  = "rg-agtevt-tfstate"
+  state_storage_account = "stagtevttf00000000"
+  state_container       = "tfstate"
+  local_model           = null
+  scaleway_model        = null
+}
+
+run "defaults" {
+  command = plan
+
+  assert {
+    condition     = output.gateway_base_url == "http://ai-gateway.agentgateway-system.svc.cluster.local/v1"
+    error_message = "gateway_base_url must be the /v1 URL of the internal gateway Service."
+  }
+  assert {
+    condition     = data.azurerm_kubernetes_cluster.this.name == "aks-agtevt" && data.azurerm_kubernetes_cluster.this.resource_group_name == "rg-agtevt"
+    error_message = "The cluster read must be the one phase 1 created."
+  }
+  assert {
+    condition = (
+      data.terraform_remote_state.azure.config.key == "agentic-platform.tfstate" &&
+      data.terraform_remote_state.azure.config.use_azuread_auth == true &&
+      data.terraform_remote_state.azure.config.storage_account_name == "stagtevttf00000000"
+    )
+    error_message = "Phase 1 outputs must come from its state blob, read with Entra ID."
+  }
+  assert {
+    condition = (
+      var.model_label_format == "%s (%s)" &&
+      var.token_limit_per_user_per_hour == 200000 &&
+      var.request_limit_per_user_per_minute == 60 &&
+      var.metrics_user_label == true
+    )
+    error_message = "The functional variables must keep their documented defaults."
+  }
+}
+
+run "fallback_label_format_and_extra_models" {
+  command = plan
+
+  variables {
+    model_label_format = "%s-%s"
+    local_model        = { name = "qwen-local", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
+    scaleway_model     = { name = "mistral-scaleway", base_url = "https://api.scaleway.ai/v1", served_model = "mistral" }
+  }
+}
+
+run "label_format_needs_two_placeholders" {
+  command = plan
+
+  variables {
+    model_label_format = "%s"
+  }
+
+  expect_failures = [var.model_label_format]
+}
+
+run "label_format_takes_no_other_verb" {
+  command = plan
+
+  variables {
+    model_label_format = "%s %s %d"
+  }
+
+  expect_failures = [var.model_label_format]
+}
+
+run "limits_must_be_positive" {
+  command = plan
+
+  variables {
+    token_limit_per_user_per_hour     = 0
+    request_limit_per_user_per_minute = 1.5
+  }
+
+  expect_failures = [var.token_limit_per_user_per_hour, var.request_limit_per_user_per_minute]
+}
+
+run "extra_models_must_be_complete" {
+  command = plan
+
+  variables {
+    local_model    = { name = "qwen-local", base_url = "workspace.kaito:80", served_model = "qwen" }
+    scaleway_model = { name = "", base_url = "https://api.scaleway.ai/v1", served_model = "mistral" }
+  }
+
+  expect_failures = [var.local_model, var.scaleway_model]
+}

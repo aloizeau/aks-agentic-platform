@@ -1,0 +1,109 @@
+# -----------------------------------------------------------------------------
+# Subscription and state
+# -----------------------------------------------------------------------------
+variable "subscription_id" {
+  description = "Azure subscription ID the platform is deployed into."
+  type        = string
+}
+
+# The three state_* values are written to state.auto.tfvars by
+# scripts/bootstrap-state.ps1.
+variable "state_resource_group" {
+  description = "Resource group of the storage account that holds the phase 1 state."
+  type        = string
+}
+
+variable "state_storage_account" {
+  description = "Storage account that holds the phase 1 state."
+  type        = string
+}
+
+variable "state_container" {
+  description = "Blob container that holds the phase 1 state."
+  type        = string
+}
+
+# -----------------------------------------------------------------------------
+# Models
+# -----------------------------------------------------------------------------
+variable "model_label_format" {
+  description = "Format of the model names users pick: the first %s is the alias, the second where the model runs. Use \"%s-%s\" if spaces or parentheses are refused."
+  type        = string
+  default     = "%s (%s)"
+  nullable    = false
+
+  validation {
+    condition     = length(regexall("%s", var.model_label_format)) == 2 && length(regexall("%", var.model_label_format)) == 2
+    error_message = "model_label_format must contain %s exactly twice and no other % sign."
+  }
+}
+
+variable "local_model" {
+  description = "Self-hosted OpenAI-compatible model published by the gateway: name callers use, base URL and the model name the server expects. null: none."
+  type = object({
+    name         = string
+    base_url     = string
+    served_model = string
+  })
+  default = null
+
+  validation {
+    condition = var.local_model == null ? true : (
+      try(length(var.local_model.name) > 0 && length(var.local_model.served_model) > 0, false) &&
+      can(regex("^https?://[^/]+", var.local_model.base_url))
+    )
+    error_message = "local_model needs a non-empty name and served_model, and an http(s) base_url."
+  }
+}
+
+variable "scaleway_model" {
+  description = "Scaleway model published by the gateway: name callers use, base URL and the model name Scaleway expects. null: none."
+  type = object({
+    name         = string
+    base_url     = string
+    served_model = string
+  })
+  default = null
+
+  validation {
+    condition = var.scaleway_model == null ? true : (
+      try(length(var.scaleway_model.name) > 0 && length(var.scaleway_model.served_model) > 0, false) &&
+      can(regex("^https?://[^/]+", var.scaleway_model.base_url))
+    )
+    error_message = "scaleway_model needs a non-empty name and served_model, and an http(s) base_url."
+  }
+}
+
+# -----------------------------------------------------------------------------
+# Limits and metrics
+# -----------------------------------------------------------------------------
+variable "token_limit_per_user_per_hour" {
+  description = "Tokens each user may consume per hour through the gateway."
+  type        = number
+  default     = 200000
+  nullable    = false
+
+  validation {
+    condition     = var.token_limit_per_user_per_hour > 0 && floor(var.token_limit_per_user_per_hour) == var.token_limit_per_user_per_hour
+    error_message = "token_limit_per_user_per_hour must be a positive integer."
+  }
+}
+
+variable "request_limit_per_user_per_minute" {
+  description = "Requests each user may send per minute through the gateway."
+  type        = number
+  default     = 60
+  nullable    = false
+
+  validation {
+    condition     = var.request_limit_per_user_per_minute > 0 && floor(var.request_limit_per_user_per_minute) == var.request_limit_per_user_per_minute
+    error_message = "request_limit_per_user_per_minute must be a positive integer."
+  }
+}
+
+variable "metrics_user_label" {
+  description = "Label the gateway metrics with the user, one time series per user."
+  type        = bool
+  default     = true
+  nullable    = false
+}
