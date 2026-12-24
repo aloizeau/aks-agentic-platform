@@ -9,7 +9,9 @@ Reaches the ai-gateway Service through kubectl port-forward, with cluster
 credentials written to a temporary file (your kubeconfig is left alone). One OUI
 or NON line per check; exit code 1 when a check fails. The token of the signed-in
 user is never displayed. The chat check calls the first published model whose name
-starts with gpt-light, billed per token, and fails when there is none.
+starts with gpt-light, billed per token, and fails when there is none. When agents
+are published, three more checks reach the kagent MCP endpoint (/mcp); the last
+one asks an agent a question, billed per token too.
 
 .EXAMPLE
 ./scripts/Test-Platform.ps1 -SubscriptionId <id>
@@ -33,7 +35,7 @@ $script:failed = $false
 
 # Verbose and debug streams stay off: the headers hold the token.
 function Send-Request {
-    param([Parameter(Mandatory)][string]$Path, [switch]$Authenticated, [string]$Model)
+    param([Parameter(Mandatory)][string]$Path, [switch]$Authenticated, [string]$Model, [hashtable]$Rpc)
 
     $request = @{
         Uri                = "$script:baseUrl$Path"
@@ -55,6 +57,15 @@ function Send-Request {
     # The error record of a failed request keeps its headers, token included:
     # drop the new records and rethrow the message alone.
     $known = @($global:Error)
+    if ($Rpc) {
+        $request.Method = 'Post'
+        $request.ContentType = 'application/json'
+        # The gateway refuses a client that does not accept both.
+        $request.Headers['Accept'] = 'application/json, text/event-stream'
+        $request.Body = $Rpc | ConvertTo-Json -Depth 6
+        # TimeoutSec stops at the headers of a stream; this one bounds its silences (7.4+).
+        if ($PSVersionTable.PSVersion -ge [version]'7.4') { $request.OperationTimeoutSeconds = 120 }
+    }
     try { $response = Invoke-WebRequest @request }
     catch {
         $message = "$($_.Exception.Message)"
@@ -67,8 +78,40 @@ function Send-Request {
     $json = $null
     try { $json = $response.Content | ConvertFrom-Json -AsHashtable }
     catch { $json = $null }
-    [pscustomobject]@{ Status = [int]$response.StatusCode; Json = $json }
+    [pscustomobject]@{ Status = [int]$response.StatusCode; Json = $json; Content = "$($response.Content)" }
 }
+
+# The answer to request $Id in an MCP body: plain JSON, or the data lines of an
+# SSE stream, which may also carry comments and notifications.
+function ConvertFrom-McpBody([string]$Content, [int]$Id) {
+    $messages = if ($Content.TrimStart().StartsWith('{')) { $Content }
+    else {
+        foreach ($sseEvent in $Content -split '\r?\n\r?\n') {
+            $data = @(foreach ($line in $sseEvent -split '\r?\n') { if ($line -match '^data: ?(.*)$') { $Matches[1] } })
+            if ($data) { $data -join "`n" }
+        }
+    }
+    foreach ($message in $messages) {
+        try { $json = $message | ConvertFrom-Json -AsHashtable }
+        catch { continue }
+        if ($json -is [Collections.IDictionary] -and ($json['id'] -eq $Id -or $json['error'])) { return $json }
+    }
+}
+
+# Posts one JSON-RPC request to /mcp with the token and returns its result. The
+# server keeps no session: there is no Mcp-Session-Id to send back.
+function Invoke-Mcp([string]$Method, [hashtable]$Params) {
+    $response = Send-Request '/mcp' -Authenticated -Rpc @{ jsonrpc = '2.0'; id = 1; method = $Method; params = $Params }
+    $message = ConvertFrom-McpBody $response.Content 1
+    if ($message -and $message['error']) {
+        throw "erreur JSON-RPC $($message['error']['code']) : $("$($message['error']['message'])" -replace '\s+', ' ')"
+    }
+    if ($response.Status -ne 200) { throw "réponse $($response.Status)" }
+    if (-not $message) { throw 'réponse MCP illisible' }
+    $message['result']
+}
+
+$initialize = @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'Test-Platform'; version = '1' } }
 
 # The body returns nothing on success, else what was wrong.
 function Write-Check([string]$Check, [scriptblock]$Body) {
@@ -93,6 +136,9 @@ $null = Initialize-Terraform -Platform
 $outputs = (Invoke-Terraform -Platform -Arguments 'output', '-json') -join "`n" | ConvertFrom-Json -AsHashtable
 $published = @(if ($outputs -and $outputs['published_models']) { $outputs['published_models']['value'] })
 $light = $published | Where-Object { $_ -like 'gpt-light*' } | Select-Object -First 1
+# Empty when kagent is disabled: no MCP check then.
+$agents = @(if ($outputs -and $outputs['agents']) { $outputs['agents']['value'] })
+$agent = if ('platform-guide' -in $agents) { 'platform-guide' } else { $agents | Select-Object -First 1 }
 if (-not $published) {
     throw "Aucun modèle dans la sortie published_models de terraform/platform. Déployez la plateforme avec deploy-platform.ps1."
 }
@@ -132,6 +178,12 @@ try {
         $status = (Send-Request '/v1/models').Status
         if ($status -ne 401) { "réponse $status" }
     }
+    if ($agents) {
+        Write-Check '/mcp sans jeton répond 401' {
+            $status = (Send-Request '/mcp' -Rpc @{ jsonrpc = '2.0'; id = 1; method = 'initialize'; params = $initialize }).Status
+            if ($status -ne 401) { "réponse $status" }
+        }
+    }
 
     if ($tokenFailure) {
         Write-Information "Contrôles avec jeton impossibles : az n'a pas obtenu de jeton pour la portée $scope. Causes probables : le compte connecté n'est pas affecté à l'application API de la passerelle (variable authorized_principal_object_ids de terraform/), ou az est connecté avec un principal de service ou à un autre tenant.`n$tokenFailure" -InformationAction Continue
@@ -153,6 +205,30 @@ try {
             $response = Send-Request '/v1/chat/completions' -Authenticated -Model 'modele-inconnu'
             $code = "$(try { $response.Json['error']['code'] } catch { '' })"
             if ($response.Status -ne 404 -or $code -ne 'model_not_found') { "réponse $($response.Status) $code" }
+        }
+    }
+    if ($agents) {
+        # The gateway lets only these two tools through (charts/gateway).
+        $withToken['tools/list de /mcp renvoie list_agents et invoke_agent'] = {
+            $null = Invoke-Mcp 'initialize' $initialize
+            $expected = 'list_agents', 'invoke_agent'
+            $listed = @(foreach ($tool in (Invoke-Mcp 'tools/list' @{})['tools']) { $tool['name'] })
+            $problems = @(
+                $extra = @($listed | Where-Object { $_ -notin $expected })
+                if ($extra) { "en trop : $($extra -join ', ')" }
+                $missing = @($expected | Where-Object { $_ -notin $listed })
+                if ($missing) { "absent(s) : $($missing -join ', ')" }
+            )
+            $problems -join ' ; '
+        }
+        $withToken["invoke_agent sur $agent répond un texte"] = {
+            $result = Invoke-Mcp 'tools/call' @{
+                name      = 'invoke_agent'
+                arguments = @{ agent = @{ namespace = 'kagent'; name = $agent }; message = 'Réponds par le mot OUI.' }
+            }
+            $text = @(foreach ($part in $result['content']) { $part['text'] }) -join ' '
+            if ($result['isError']) { "erreur : $($text -replace '\s+', ' ')" }
+            elseif (-not $text.Trim()) { 'texte vide' }
         }
     }
     foreach ($check in $withToken.GetEnumerator()) {

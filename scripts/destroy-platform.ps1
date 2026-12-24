@@ -41,6 +41,12 @@ try {
         return
     }
 
+    # The destruction plan lists what the state holds: no extra call.
+    # ForEach-Object: on an array, .Address is a method of the array itself.
+    if (($changes | ForEach-Object Address) -match 'kagent|substrate') {
+        Write-Information 'Attention : le volume rustfs-data (snapshots des agents) et les autorités de certification disparaissent avec la plateforme.' -InformationAction Continue
+    }
+
     if (-not $PSCmdlet.ShouldProcess("cluster $cluster (abonnement $($account.Name))", "Détruire les $($changes.Count) ressources de la plateforme")) {
         return
     }

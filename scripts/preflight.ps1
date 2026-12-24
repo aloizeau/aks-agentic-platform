@@ -187,6 +187,14 @@ foreach ($registry in 'quay.io', 'ghcr.io', 'registry.librechat.ai', 'cr.agentga
     else { Add-Result 'Avertissement' "Registre $registry" 'injoignable depuis ce poste : en panne ou bloqué sur ce réseau' }
 }
 
+# A Job of the first deployment downloads a pinned binary from github.com. The
+# download runs in the cluster: same limit as for the images.
+$status = 0
+try { $status = [int](Invoke-WebRequest -Uri 'https://github.com/' -TimeoutSec 5 -SkipHttpErrorCheck).StatusCode }
+catch { Write-Verbose "github.com : $_" }
+if ($status -eq 200) { Add-Result 'OK' 'github.com' 'joignable depuis ce poste' }
+else { Add-Result 'Avertissement' 'github.com' 'injoignable depuis ce poste : en panne ou bloqué sur ce réseau' }
+
 # Only public_exposure creates Cloudflare records: without it, no token is needed.
 Invoke-Check 'CLOUDFLARE_API_TOKEN' {
     if ($env:CLOUDFLARE_API_TOKEN) {
@@ -202,6 +210,7 @@ Add-Result 'Avertissement' 'Rôle Entra ID' "non vérifiable ici : l'identité q
 
 Write-Information ($results | Format-Table -Wrap | Out-String -Width 160) -InformationAction Continue
 Write-Information 'Registres : testés depuis ce poste, qui télécharge les charts. Le cluster tire les images lui-même : le test ne détecte qu''un registre en panne ou bloqué sur ce réseau.' -InformationAction Continue
+Write-Information 'De même, c''est le cluster qui télécharge un binaire depuis github.com au premier déploiement, avec kagent.' -InformationAction Continue
 Write-Information 'Le quota GPT-6 ne se vérifie pas de façon fiable. Sans quota, remplacez les modèles par gpt-5.6 avec model_deployments (voir terraform/terraform.tfvars.example).' -InformationAction Continue
 
 if ($results | Where-Object { $_.Statut -eq 'Échec' }) { exit 1 }

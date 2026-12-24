@@ -73,6 +73,14 @@ Describe 'Scripts' {
         $fake.kubeconfig = $null
         $fake.forwardOutput = 'Forwarding from 127.0.0.1:1234 -> 80'
         $fake.registryStatus = 401
+        $fake.githubStatus = 200
+        $fake.agents = @()
+        # The MCP answers of the gateway, as JSON or as an SSE stream.
+        $fake.mcpRequests = [Collections.Generic.List[object]]::new()
+        $fake.mcpShape = 'sse'
+        $fake.mcpTools = @('list_agents', 'invoke_agent')
+        $fake.mcpCall = @{ content = @(@{ type = 'text'; text = 'OUI' }) }
+        $fake.mcpError = $null
 
         Mock -ModuleName Common az {
             $line = "az $args"
@@ -130,7 +138,7 @@ Describe 'Scripts' {
                 ' output -raw resource_group_name' { return $fake.rgOutput }
                 ' output -raw gateway_scope' { return $fake.scope }
                 ' output -raw cluster_name' { return $fake.clusterOutput }
-                ' output -json' { return (@{ published_models = @{ value = @($fake.published) } } | ConvertTo-Json -Depth 4) }
+                ' output -json' { return (@{ published_models = @{ value = @($fake.published) }; agents = @{ value = @($fake.agents) } } | ConvertTo-Json -Depth 4) }
                 ' state list' { return $fake.stateList }
             }
         }
@@ -141,11 +149,37 @@ Describe 'Scripts' {
         # Nothing in the tests reaches the network or starts a process.
         Mock Invoke-WebRequest {
             $uri = "$Uri"
+            if ($uri -eq 'https://github.com/') {
+                if (-not $fake.githubStatus) { throw 'No route to host.' }
+                return [pscustomobject]@{ StatusCode = $fake.githubStatus; Content = '' }
+            }
             if ($uri -notmatch '^http://127\.0\.0\.1:') {
                 if (-not $fake.registryStatus) { throw 'No route to host.' }
                 return [pscustomobject]@{ StatusCode = $fake.registryStatus; Content = '' }
             }
             $authorization = if ($Headers) { $Headers['Authorization'] }
+            if ($uri -like '*/mcp') {
+                $rpc = $Body | ConvertFrom-Json -AsHashtable
+                $fake.mcpRequests.Add([pscustomobject]@{ Method = $rpc['method']; Params = $rpc['params']; Authorization = $authorization
+                        Accept = $Headers['Accept']; NoProxy = [bool]$NoProxy; Timeout = $PesterBoundParameters['TimeoutSec'] ?? $PesterBoundParameters['ConnectionTimeoutSeconds']; Verb = "$Method" })
+                if ($fake.requestError) { throw $fake.requestError }
+                if (-not $authorization) { return [pscustomobject]@{ StatusCode = $fake.anonymousStatus; Content = 'authentication failure' } }
+                $answer = @{ jsonrpc = '2.0'; id = $rpc['id'] }
+                if ($fake.mcpError -and $rpc['method'] -eq 'tools/call') { $answer.error = $fake.mcpError }
+                else {
+                    $answer.result = switch ($rpc['method']) {
+                        'initialize' { @{ protocolVersion = '2025-06-18' } }
+                        'tools/list' { @{ tools = @($fake.mcpTools | ForEach-Object { @{ name = $_ } }) } }
+                        'tools/call' { $fake.mcpCall }
+                    }
+                }
+                $json = $answer | ConvertTo-Json -Depth 8 -Compress
+                # A stream may hold a keep-alive comment and a notification before the answer.
+                if ($fake.mcpShape -eq 'sse') {
+                    $json = ": ping`n`nevent: message`ndata: {`"jsonrpc`":`"2.0`",`"method`":`"notifications/message`"}`n`nevent: message`ndata: $json`n`n"
+                }
+                return [pscustomobject]@{ StatusCode = 200; Content = $json }
+            }
             $model = if ($Body) { ($Body | ConvertFrom-Json).model }
             $fake.requests.Add([pscustomobject]@{ Uri = $uri; Authorization = $authorization; Model = $model; NoProxy = [bool]$NoProxy
                     Silenced = @('Verbose', 'Debug' | Where-Object { $PesterBoundParameters.ContainsKey($_) -and -not $PesterBoundParameters[$_] }).Count -eq 2
@@ -591,6 +625,23 @@ Describe 'Scripts' {
             Join-Path $platformDir 'platform-destroy.tfplan' | Should -Not -Exist
         }
 
+        It 'destroy-platform.ps1 warns, before the confirmation, that snapshots and authorities are lost' {
+            $change = ConvertTo-Change 'helm_release' @('delete') @{ name = 'substrate' } $null
+            $change.address = 'helm_release.substrate[0]'
+            $fake.plan = ConvertTo-Plan @($change)
+            $fake.typed = 'aks-agtevt'
+            Mock Read-Host { $fake.warnedFirst = [bool]($fake.messages -match 'rustfs-data.*autorités de certification'); $fake.typed }
+            & (Join-Path $scripts 'destroy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
+            $fake.warnedFirst | Should -BeTrue
+        }
+
+        It 'destroy-platform.ps1 says nothing about snapshots without kagent' {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('delete') @{ name = 'gateway' } $null)
+            $fake.typed = 'aks-agtevt'
+            & (Join-Path $scripts 'destroy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
+            $fake.messages -match 'rustfs' | Should -BeNullOrEmpty
+        }
+
         It 'destroy-platform.ps1 destroys nothing when the typed name differs' {
             $fake.typed = 'aks-agtev'
             { & (Join-Path $scripts 'destroy-platform.ps1') -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*rien n''a été détruit*'
@@ -722,6 +773,102 @@ Describe 'Scripts' {
             $fake.aksPower = 'Stopped'
             { & $testPlatform -SubscriptionId $subscription } | Should -Throw '*start.ps1*'
         }
+
+        It 'leaves out the agent checks when there is no agent' {
+            & $testPlatform -SubscriptionId $subscription
+            @($fake.messages -match '^(OUI|NON) ') | Should -HaveCount 4
+            $fake.messages -match '/mcp|invoke_agent' | Should -BeNullOrEmpty
+            $fake.mcpRequests | Should -HaveCount 0
+        }
+
+        It 'checks the agents over MCP when the answers come as <shape>' -ForEach @(@{ shape = 'sse' }, @{ shape = 'json' }) {
+            $fake.agents = @('cluster-observer', 'platform-guide')
+            $fake.mcpShape = $shape
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+            @($fake.messages -match '^OUI ') | Should -HaveCount 7
+            $fake.messages -match '^NON ' | Should -BeNullOrEmpty
+
+            $fake.mcpRequests.Method | Should -Be 'initialize', 'initialize', 'tools/list', 'tools/call'
+            $fake.mcpRequests[0].Authorization | Should -BeNullOrEmpty
+            $fake.mcpRequests[1].Authorization | Should -Be "Bearer $($fake.token)"
+            $fake.mcpRequests.Accept | Should -Be (@('application/json, text/event-stream') * 4)
+            $fake.mcpRequests.Verb | Should -Be (@('Post') * 4)
+            $fake.mcpRequests.NoProxy | Should -Not -Contain $false
+            $fake.mcpRequests[3].Timeout | Should -Be 120
+            $call = $fake.mcpRequests[3].Params
+            $call['name'] | Should -Be 'invoke_agent'
+            $call['arguments']['agent']['namespace'] | Should -Be 'kagent'
+            $call['arguments']['agent']['name'] | Should -Be 'platform-guide'
+            $call['arguments']['message'] | Should -Be 'Réponds par le mot OUI.'
+        }
+
+        It 'calls the first agent when platform-guide is not published' {
+            $fake.agents = @('cluster-observer', 'other')
+            & $testPlatform -SubscriptionId $subscription
+            $fake.mcpRequests[-1].Params['arguments']['agent']['name'] | Should -Be 'cluster-observer'
+        }
+
+        It 'says NON when /mcp answers <status> without a token' -ForEach @(@{ status = 200 }, @{ status = 404 }) {
+            $fake.agents = @('platform-guide')
+            $fake.anonymousStatus = $status
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            $fake.messages -match "^NON  /mcp sans jeton répond 401 : réponse $status$" | Should -Not -BeNullOrEmpty
+        }
+
+        It 'says NON and names the tools when tools/list returns <case>' -ForEach @(
+            @{ case = 'one more'; tools = @('list_agents', 'invoke_agent', 'delete_session'); expected = 'en trop : delete_session' }
+            @{ case = 'one less'; tools = @('list_agents'); expected = 'absent\(s\) : invoke_agent' }
+            @{ case = 'nothing'; tools = @(); expected = 'absent\(s\) : list_agents, invoke_agent' }
+        ) {
+            $fake.agents = @('platform-guide')
+            $fake.mcpTools = $tools
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            $failed = @($fake.messages -match '^NON ')
+            $failed | Should -HaveCount 1
+            $failed[0] | Should -Match "tools/list.*$expected"
+        }
+
+        It 'says NON when invoke_agent returns <case>' -ForEach @(
+            @{ case = 'a JSON-RPC error'; rpcError = @{ code = -32602; message = 'unknown tool' }; result = $null; expected = '-32602.*unknown tool' }
+            @{ case = 'an error result'; rpcError = $null; result = @{ isError = $true; content = @(@{ type = 'text'; text = "agent not ready`nretry later" }) }; expected = 'agent not ready retry later' }
+            @{ case = 'an empty text'; rpcError = $null; result = @{ content = @(@{ type = 'text'; text = '' }) }; expected = 'texte vide' }
+            @{ case = 'no content'; rpcError = $null; result = @{ content = @() }; expected = 'texte vide' }
+        ) {
+            $fake.agents = @('platform-guide')
+            $fake.mcpError = $rpcError
+            if ($result) { $fake.mcpCall = $result }
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            $failed = @($fake.messages -match '^NON ')
+            $failed | Should -HaveCount 1
+            $failed[0] | Should -Match "invoke_agent sur platform-guide.*$expected"
+        }
+
+        It 'never writes the token in an MCP failure that quotes it' {
+            $fake.agents = @('platform-guide')
+            $fake.mcpCall = @{ isError = $true; content = @(@{ type = 'text'; text = "refused: Bearer $($fake.token)" }) }
+            $streams = & $testPlatform -SubscriptionId $subscription -Verbose -Debug *>&1 | Out-String
+            $fake.messages -match '^NON .*<jeton>' | Should -Not -BeNullOrEmpty
+            "$streams`n$($fake.messages -join "`n")" | Should -Not -Match $fake.token
+
+            $fake.messages.Clear()
+            $fake.mcpError = @{ code = -32603; message = "bad token $($fake.token)" }
+            & $testPlatform -SubscriptionId $subscription
+            $fake.messages -match '^NON .*<jeton>' | Should -Not -BeNullOrEmpty
+            $fake.messages -join "`n" | Should -Not -Match $fake.token
+        }
+
+        It 'counts the agent checks that need a token as NON when there is none' {
+            $fake.agents = @('platform-guide')
+            $fake.failOn = 'get-access-token'
+            & $testPlatform -SubscriptionId $subscription
+            @($fake.messages -match '^OUI ') | Should -HaveCount 2
+            @($fake.messages -match '^NON ') | Should -HaveCount 5
+            $fake.mcpRequests | Should -HaveCount 1
+        }
     }
 
     Context 'Repository' {
@@ -830,6 +977,23 @@ Describe 'Scripts' {
             }
             $text | Should -Match 'depuis ce poste'
             $text | Should -Match 'tire les images'
+        }
+
+        It 'asks github.com once, without authentication' {
+            & $preflight -SubscriptionId $subscription
+            Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { "$Uri" -eq 'https://github.com/' -and $TimeoutSec -le 10 -and -not $Headers }
+            $fake.messages -join "`n" | Should -Match 'OK\s+github\.com\s+joignable depuis ce poste'
+        }
+
+        It 'only warns when github.com <case>' -ForEach @(
+            @{ case = 'does not answer'; status = 0 }, @{ case = 'refuses'; status = 403 }
+        ) {
+            $fake.githubStatus = $status
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+            $text = $fake.messages -join "`n"
+            $text | Should -Match 'Avertissement\s+github\.com\s+injoignable depuis ce poste'
+            $text | Should -Match 'le cluster.*github\.com'
         }
 
         It 'returns 0 when everything is there, without changing anything or printing the token' {
