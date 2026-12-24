@@ -174,15 +174,17 @@ Invoke-Check 'Modèles Foundry' {
     }
 }
 
-# Charts come from ghcr.io and quay.io, pulled from this machine;
-# registry.librechat.ai serves the LibreChat image.
-foreach ($registry in 'quay.io', 'ghcr.io', 'registry.librechat.ai') {
+# The probe runs from this machine. That is where the charts (ghcr.io, quay.io)
+# are downloaded, but the cluster pulls the images itself: for those, the probe
+# only detects a registry that is down or blocked on this network.
+# registry-1.docker.io is the API host of docker.io.
+foreach ($registry in 'quay.io', 'ghcr.io', 'registry.librechat.ai', 'cr.agentgateway.dev', 'registry-1.docker.io') {
     $status = 0
     try { $status = [int](Invoke-WebRequest -Uri "https://$registry/v2/" -TimeoutSec 5 -SkipHttpErrorCheck).StatusCode }
     catch { Write-Verbose "$registry : $_" }
     # 401: the registry answers and asks for a token.
-    if ($status -in 200, 401) { Add-Result 'OK' "Registre $registry" 'joignable' }
-    else { Add-Result 'Avertissement' "Registre $registry" 'ne répond pas : deploy-platform.ps1 pourrait échouer' }
+    if ($status -in 200, 401) { Add-Result 'OK' "Registre $registry" 'joignable depuis ce poste' }
+    else { Add-Result 'Avertissement' "Registre $registry" 'injoignable depuis ce poste : en panne ou bloqué sur ce réseau' }
 }
 
 # Only public_exposure creates Cloudflare records: without it, no token is needed.
@@ -199,6 +201,7 @@ Invoke-Check 'CLOUDFLARE_API_TOKEN' {
 Add-Result 'Avertissement' 'Rôle Entra ID' "non vérifiable ici : l'identité qui déploie doit pouvoir accorder le consentement à l'échelle du tenant (par exemple Cloud Application Administrator)"
 
 Write-Information ($results | Format-Table -Wrap | Out-String -Width 160) -InformationAction Continue
+Write-Information 'Registres : testés depuis ce poste, qui télécharge les charts. Le cluster tire les images lui-même : le test ne détecte qu''un registre en panne ou bloqué sur ce réseau.' -InformationAction Continue
 Write-Information 'Le quota GPT-6 ne se vérifie pas de façon fiable. Sans quota, remplacez les modèles par gpt-5.6 avec model_deployments (voir terraform/terraform.tfvars.example).' -InformationAction Continue
 
 if ($results | Where-Object { $_.Statut -eq 'Échec' }) { exit 1 }

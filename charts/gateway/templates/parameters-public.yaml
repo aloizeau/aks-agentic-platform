@@ -1,4 +1,5 @@
 {{- if .Values.public.enabled -}}
+{{- /* The gateway-public identity deliberately holds no Azure role: this gateway calls no model. */ -}}
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayParameters
 metadata:

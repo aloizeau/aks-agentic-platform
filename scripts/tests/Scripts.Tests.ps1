@@ -671,12 +671,18 @@ Describe 'Scripts' {
 
         It 'says why the token checks could not run, counts them as NON and returns 1' {
             $fake.failOn = 'get-access-token'
-            $fake.failText = 'AADSTS65001: consent required'
+            $fake.failText = 'AADSTS50105: the user is not assigned to a role for the application'
             & $testPlatform -SubscriptionId $subscription
             $LASTEXITCODE | Should -Be 1
             @($fake.messages -match '^OUI ') | Should -HaveCount 1
             @($fake.messages -match '^NON ') | Should -HaveCount 3
-            $fake.messages -join "`n" | Should -Match 'jeton(.|\n)*AADSTS65001'
+            $text = $fake.messages -join "`n"
+            $text | Should -Match 'jeton(.|\n)*AADSTS50105'
+            # The Azure CLI is pre-authorized (terraform/modules/identity): not a consent problem.
+            $text | Should -Match 'affecté'
+            $text | Should -Match 'principal de service'
+            $text | Should -Match 'autre tenant'
+            $text | Should -Not -Match 'consentement'
         }
 
         It 'stops the port-forward and deletes the temporary kubeconfig when a check throws' {
@@ -695,9 +701,20 @@ Describe 'Scripts' {
             $fake.kubeconfig | Should -Not -Exist
         }
 
-        It 'fails clearly when no published model starts with gpt-light' {
+        It 'runs the other checks when no published model starts with gpt-light' {
             $fake.published = @('gpt-high-foundry')
-            { & $testPlatform -SubscriptionId $subscription } | Should -Throw '*gpt-light*'
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            @($fake.messages -match '^OUI ') | Should -HaveCount 3
+            $failed = @($fake.messages -match '^NON ')
+            $failed | Should -HaveCount 1
+            $failed[0] | Should -Match 'chat/completions.*aucun modèle publié.*gpt-light'
+            $fake.requests.Model | Where-Object { $_ } | Should -Be 'modele-inconnu'
+        }
+
+        It 'fails clearly when nothing is published' {
+            $fake.published = @()
+            { & $testPlatform -SubscriptionId $subscription } | Should -Throw '*deploy-platform.ps1*'
             $fake.calls -match '^start ' | Should -BeNullOrEmpty
         }
 
@@ -792,9 +809,10 @@ Describe 'Scripts' {
             $LASTEXITCODE | Should -Be 1
         }
 
-        It 'asks each chart registry once, without authentication, and accepts 401' {
+        It 'asks each registry once, without authentication, and accepts 401' {
             & $preflight -SubscriptionId $subscription
-            foreach ($url in 'https://quay.io/v2/', 'https://ghcr.io/v2/', 'https://registry.librechat.ai/v2/') {
+            foreach ($url in 'https://quay.io/v2/', 'https://ghcr.io/v2/', 'https://registry.librechat.ai/v2/',
+                'https://cr.agentgateway.dev/v2/', 'https://registry-1.docker.io/v2/') {
                 Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { "$Uri" -eq $url -and $TimeoutSec -le 10 -and -not $Headers }
             }
             $fake.messages -join "`n" | Should -Not -Match 'Avertissement\s+Registre'
@@ -806,7 +824,12 @@ Describe 'Scripts' {
             $fake.registryStatus = $status
             & $preflight -SubscriptionId $subscription
             $LASTEXITCODE | Should -Be 0
-            $fake.messages -join "`n" | Should -Match 'Avertissement\s+Registre quay\.io'
+            $text = $fake.messages -join "`n"
+            foreach ($registry in 'quay.io', 'cr.agentgateway.dev', 'registry-1.docker.io') {
+                $text | Should -Match "Avertissement\s+Registre $([regex]::Escape($registry))"
+            }
+            $text | Should -Match 'depuis ce poste'
+            $text | Should -Match 'tire les images'
         }
 
         It 'returns 0 when everything is there, without changing anything or printing the token' {

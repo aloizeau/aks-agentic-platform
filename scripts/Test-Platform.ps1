@@ -8,7 +8,8 @@ Checks, without changing anything, that the internal gateway answers as expected
 Reaches the ai-gateway Service through kubectl port-forward, with cluster
 credentials written to a temporary file (your kubeconfig is left alone). One OUI
 or NON line per check; exit code 1 when a check fails. The token of the signed-in
-user is never displayed. The chat check calls a gpt-light model, billed per token.
+user is never displayed. The chat check calls the first published model whose name
+starts with gpt-light, billed per token, and fails when there is none.
 
 .EXAMPLE
 ./scripts/Test-Platform.ps1 -SubscriptionId <id>
@@ -92,8 +93,8 @@ $null = Initialize-Terraform -Platform
 $outputs = (Invoke-Terraform -Platform -Arguments 'output', '-json') -join "`n" | ConvertFrom-Json -AsHashtable
 $published = @(if ($outputs -and $outputs['published_models']) { $outputs['published_models']['value'] })
 $light = $published | Where-Object { $_ -like 'gpt-light*' } | Select-Object -First 1
-if (-not $light) {
-    throw "Aucun modèle « gpt-light » dans la sortie published_models de terraform/platform. Déployez la plateforme avec deploy-platform.ps1."
+if (-not $published) {
+    throw "Aucun modèle dans la sortie published_models de terraform/platform. Déployez la plateforme avec deploy-platform.ps1."
 }
 
 $tokenFailure = ''
@@ -133,7 +134,7 @@ try {
     }
 
     if ($tokenFailure) {
-        Write-Information "Contrôles avec jeton impossibles : az n'a pas obtenu de jeton pour la portée $scope. Si l'erreur parle de consentement (AADSTS65001), l'Azure CLI n'est pas une application cliente autorisée de l'API de la passerelle.`n$tokenFailure" -InformationAction Continue
+        Write-Information "Contrôles avec jeton impossibles : az n'a pas obtenu de jeton pour la portée $scope. Causes probables : le compte connecté n'est pas affecté à l'application API de la passerelle (variable authorized_principal_object_ids de terraform/), ou az est connecté avec un principal de service ou à un autre tenant.`n$tokenFailure" -InformationAction Continue
     }
     $withToken = [ordered]@{
         'La liste des modèles contient les noms publiés' = {
@@ -143,7 +144,8 @@ try {
             $missing = @($published | Where-Object { $_ -notin $listed })
             if ($missing) { "absent(s) : $($missing -join ', ')" }
         }
-        "chat/completions sur $light répond 200" = {
+        "chat/completions sur $(if ($light) { $light } else { 'gpt-light' }) répond 200" = {
+            if (-not $light) { return "aucun modèle publié n'a un nom qui commence par gpt-light" }
             $status = (Send-Request '/v1/chat/completions' -Authenticated -Model $light).Status
             if ($status -ne 200) { "réponse $status" }
         }
