@@ -36,11 +36,12 @@ spec:
                 name: substrate-idp
                 port: 443
     # The same keys sign other tokens (worker-for-actor/...): only actors call
-    # the models.
+    # the models. One audience only: a single accepted one lets a token in, but
+    # the limit counts the first.
     authorization:
       action: Require
       policy:
         matchExpressions:
-          - {{ printf `jwt.iss != %q || jwt.sub.startsWith("actor/")` .issuer | quote }}
+          - {{ printf `jwt.iss != %q || (jwt.sub.startsWith("actor/") && size(jwt.aud) == 1)` .issuer | quote }}
         {{- end }}
         {{- end }}

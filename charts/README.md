@@ -34,13 +34,21 @@ The `charts` job of [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) ru
 
 1. `helm lint` and `helm unittest` (helm-unittest plugin, tests in `tests/`);
 2. `helm template` piped to kubeconform, with the default values, then with each `ci/*.yaml` of the chart, which turns optional parts on;
-3. every `tests/*_test.sh`, which runs the scripts of a chart with fake commands.
+3. every `tests/*_test.sh`: for `kagent-bootstrap`, the scripts of the chart with fake commands; for `gateway`, a byte-for-byte comparison of the render without its kagent options with the files of `tests/golden/`.
 
 To run `helm lint` and `helm unittest` locally:
 
 ```sh
 helm lint charts/gateway
 helm unittest charts/gateway
+```
+
+Regenerate `charts/gateway/tests/golden/` only when a change to that default render is intended, and review its diff:
+
+```sh
+helm template gateway charts/gateway --namespace agentgateway-system > charts/gateway/tests/golden/default.yaml
+helm template gateway charts/gateway --namespace agentgateway-system \
+  --values charts/gateway/tests/golden/public.values.yaml > charts/gateway/tests/golden/public.yaml
 ```
 
 kubeconform checks the custom resources against the schemas in [`.schemas`](.schemas/README.md). Some of them are generated and not committed: that page says how. The CRDs themselves are not validated, as they have no published schema.

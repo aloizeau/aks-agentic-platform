@@ -68,7 +68,9 @@ tests:
                     name: substrate-service-dns-ca
                 sni: idp.ate-system.svc
 
-  - it: substrate_tokens_must_be_actor_tokens
+  # One audience only: any accepted one lets a token in, but the limit counts
+  # the first.
+  - it: substrate_tokens_must_be_actor_tokens_with_a_single_audience
     template: policy-jwt.yaml
     asserts:
       - equal:
@@ -77,7 +79,7 @@ tests:
             action: Require
             policy:
               matchExpressions:
-                - jwt.iss != "https://idp.ate-system.svc" || jwt.sub.startsWith("actor/")
+                - jwt.iss != "https://idp.ate-system.svc" || (jwt.sub.startsWith("actor/") && size(jwt.aud) == 1)
 
   - it: agent_limit_is_keyed_on_the_audience
     template: policy-ratelimit.yaml
@@ -123,7 +125,7 @@ tests:
           path: spec.frontend.metrics.attributes.add
           value:
             - name: user
-              expression: 'default(jwt.iss, "") == "https://idp.ate-system.svc" ? jwt.aud[0] : default(jwt.preferred_username, default(jwt.oid, "anonymous"))'
+              expression: 'default(jwt.iss, "") == "https://idp.ate-system.svc" && size(jwt.aud) == 1 ? jwt.aud[0] : default(jwt.preferred_username, default(jwt.oid, "anonymous"))'
 
   - it: adds nothing for the agents by default
     template: backend-substrate-idp.yaml

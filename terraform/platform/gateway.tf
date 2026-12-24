@@ -22,7 +22,7 @@ resource "helm_release" "gateway" {
   name      = "gateway"
   namespace = local.gateway_namespace
   chart     = "${path.module}/../../charts/gateway"
-  version   = "0.3.0"
+  version   = "0.3.1"
 
   values = concat(
     [yamlencode({

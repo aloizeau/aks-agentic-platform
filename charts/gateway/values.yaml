@@ -26,9 +26,10 @@ agents:
   enabled: false
   # "iss" of their tokens.
   issuer: https://idp.ate-system.svc
-  # One audience per agent, required when enabled: it is accepted, limited and
-  # shown in the metrics. Whoever writes the ModelConfig of an agent chooses it:
-  # a quota label, not a proof of identity.
+  # The accepted audiences, one per agent, required when enabled. A token must
+  # carry exactly one: the limit and the metrics use it. Whoever writes a
+  # ModelConfig can put the audience of another agent in it: a quota label, not a
+  # proof of identity.
   audiences: []
   tokenLimitPerHour: 200000
 
