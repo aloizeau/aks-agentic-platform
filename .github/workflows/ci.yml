@@ -74,7 +74,12 @@ jobs:
             echo "== $chart"
             helm lint "$chart"
             helm unittest "$chart"
-            helm template "$chart" | kubeconform -strict -ignore-missing-schemas -summary
+            # CustomResourceDefinition has no published schema. The three
+            # agentgateway kinds have none in charts/.schemas: see its README.
+            helm template "$chart" | kubeconform -strict -summary \
+              -schema-location default \
+              -schema-location 'charts/.schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.json' \
+              -skip CustomResourceDefinition,AgentgatewayPolicy,AgentgatewayModel,AgentgatewayBackend
           done
 
   powershell:
