@@ -44,4 +44,16 @@ spec:
           - kind: Secret
             name: public-chat-tls
       allowedRoutes: *public-routes
+    {{- if .Values.public.kagentHost }}
+    - name: https-kagent
+      protocol: HTTPS
+      port: 443
+      hostname: {{ .Values.public.kagentHost | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: public-kagent-tls
+      allowedRoutes: *public-routes
+    {{- end }}
 {{- end }}

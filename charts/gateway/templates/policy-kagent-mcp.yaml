@@ -1,0 +1,31 @@
+{{- if .Values.kagentMcp.enabled -}}
+{{- $authority := printf "https://login.microsoftonline.com/%s" .Values.tenantId -}}
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: kagent-mcp
+  namespace: {{ .Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: kagent-mcp
+  traffic:
+    # Users only, as on the models route. kagent trusts the token without checking
+    # its signature.
+    jwtAuthentication:
+      mode: Strict
+      providers:
+        - issuer: {{ printf "%s/v2.0" $authority | quote }}
+          audiences:
+            - {{ .Values.gatewayApiAudience | quote }}
+          jwks:
+            remote:
+              url: {{ printf "%s/discovery/v2.0/keys" $authority | quote }}
+    rateLimit:
+      # Counted per replica, as in policy-ratelimit.yaml.
+      local:
+        - requests: {{ .Values.kagentMcp.requestsPerUserPerMinute | int64 }}
+          unit: Minutes
+          key: jwt.oid
+{{- end }}

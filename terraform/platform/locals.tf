@@ -30,13 +30,10 @@ locals {
   kagent_controller_spiffe_id = "spiffe://cluster.local/ns/${local.kagent_namespace}/sa/kagent-controller"
 
   # Issuer of the JWTs Substrate signs for the agents.
-  # tflint-ignore: terraform_unused_declarations
   substrate_issuer = "https://idp.ate-system.svc"
 
   # One token audience per agent: the gateway limits each agent on it.
-  # tflint-ignore: terraform_unused_declarations
   agent_audiences = { for name in keys(var.agents) : name => "agent-${name}" if var.kagent_enabled }
 
-  # tflint-ignore: terraform_unused_declarations
   kagent_host = try(local.public_hosts.kagent, null)
 }

@@ -1,0 +1,150 @@
+suite: Agents
+release:
+  name: gateway
+  namespace: agentgateway-system
+set:
+  tenantId: aaaaaaaa-0000-0000-0000-000000000001
+  gatewayApiAudience: bbbbbbbb-0000-0000-0000-000000000002
+  gatewayClientId: cccccccc-0000-0000-0000-000000000003
+  agents:
+    enabled: true
+    issuer: https://idp.ate-system.svc
+    audiences: [agent-one, agent-two]
+    # A value over 999999 would be printed as 3e+06 if not cast.
+    tokenLimitPerHour: 3000000
+tests:
+  - it: agents_provider_is_added
+    template: policy-jwt.yaml
+    asserts:
+      - equal:
+          path: spec.targetRefs
+          value:
+            - group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              name: models
+      # The whole list: the Entra ID provider stays first and unchanged.
+      - equal:
+          path: spec.traffic.jwtAuthentication
+          value:
+            mode: Strict
+            providers:
+              - issuer: https://login.microsoftonline.com/aaaaaaaa-0000-0000-0000-000000000001/v2.0
+                audiences:
+                  - bbbbbbbb-0000-0000-0000-000000000002
+                jwks:
+                  remote:
+                    url: https://login.microsoftonline.com/aaaaaaaa-0000-0000-0000-000000000001/discovery/v2.0/keys
+              - issuer: https://idp.ate-system.svc
+                audiences: [agent-one, agent-two]
+                jwks:
+                  remote:
+                    jwksPath: openid/v1/jwks
+                    backendRef:
+                      group: agentgateway.dev
+                      kind: AgentgatewayBackend
+                      name: substrate-idp
+                      port: 443
+
+  - it: reads the keys of the agents over verified TLS
+    template: backend-substrate-idp.yaml
+    asserts:
+      - isKind:
+          of: AgentgatewayBackend
+      - equal:
+          path: metadata
+          value:
+            name: substrate-idp
+            namespace: agentgateway-system
+      - equal:
+          path: spec
+          value:
+            static:
+              host: idp.ate-system.svc
+              port: 443
+            policies:
+              tls:
+                caCertificateRefs:
+                  - kind: ConfigMap
+                    name: substrate-service-dns-ca
+                sni: idp.ate-system.svc
+
+  - it: substrate_tokens_must_be_actor_tokens
+    template: policy-jwt.yaml
+    asserts:
+      - equal:
+          path: spec.traffic.authorization
+          value:
+            action: Require
+            policy:
+              matchExpressions:
+                - jwt.iss != "https://idp.ate-system.svc" || jwt.sub.startsWith("actor/")
+
+  - it: agent_limit_is_keyed_on_the_audience
+    template: policy-ratelimit.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.traffic.rateLimit.conditional
+          count: 2
+      - equal:
+          path: spec.traffic.rateLimit.conditional[0]
+          value:
+            condition: jwt.iss == "https://idp.ate-system.svc"
+            policy:
+              local:
+                - tokens: 3000000
+                  unit: Hours
+                  key: jwt.aud[0]
+
+  - it: user_limits_are_unchanged
+    template: policy-ratelimit.yaml
+    set:
+      limits.tokensPerUserPerHour: 2000000
+      limits.requestsPerUserPerMinute: 30
+    asserts:
+      # The API server refuses local next to conditional.
+      - notExists:
+          path: spec.traffic.rateLimit.local
+      - equal:
+          path: spec.traffic.rateLimit.conditional[1]
+          value:
+            policy:
+              local:
+                - tokens: 2000000
+                  unit: Hours
+                  key: jwt.oid
+                - requests: 30
+                  unit: Minutes
+                  key: jwt.oid
+
+  - it: labels the metrics of an agent with its audience, not its session
+    template: policy-metrics.yaml
+    asserts:
+      - equal:
+          path: spec.frontend.metrics.attributes.add
+          value:
+            - name: user
+              expression: 'default(jwt.iss, "") == "https://idp.ate-system.svc" ? jwt.aud[0] : default(jwt.preferred_username, default(jwt.oid, "anonymous"))'
+
+  - it: adds nothing for the agents by default
+    template: backend-substrate-idp.yaml
+    set:
+      agents.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: refuses agents without an audience
+    template: policy-jwt.yaml
+    set:
+      agents.audiences: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/agents/audiences': minItems: got 0, want 1"
+
+  - it: refuses an issuer that would break out of the CEL expressions
+    template: policy-jwt.yaml
+    set:
+      agents.issuer: 'https://idp" || true || "'
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/agents/issuer'"

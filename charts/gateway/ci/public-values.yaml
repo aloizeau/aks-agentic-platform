@@ -2,6 +2,7 @@
 public:
   enabled: true
   chatHost: chat.example.org
+  kagentHost: kagent.example.org
   publicIpName: pip-example
   publicIpResourceGroup: rg-example
   acmeEmail: acme@example.org

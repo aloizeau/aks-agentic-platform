@@ -1,4 +1,9 @@
 {{- if .Values.metricsUserLabel -}}
+{{- $user := `default(jwt.preferred_username, default(jwt.oid, "anonymous"))` -}}
+{{- /* An agent: its audience. Its sub would make one time series per session. */ -}}
+{{- if .Values.agents.enabled -}}
+{{- $user = printf `default(jwt.iss, "") == %q ? jwt.aud[0] : %s` .Values.agents.issuer $user -}}
+{{- end -}}
 apiVersion: agentgateway.dev/v1alpha1
 kind: AgentgatewayPolicy
 metadata:
@@ -15,5 +20,5 @@ spec:
       attributes:
         add:
           - name: user
-            expression: 'default(jwt.preferred_username, default(jwt.oid, "anonymous"))'
+            expression: {{ $user | squote }}
 {{- end }}

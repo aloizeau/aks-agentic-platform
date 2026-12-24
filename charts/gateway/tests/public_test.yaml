@@ -119,6 +119,51 @@ tests:
                   - group: gateway.networking.k8s.io
                     kind: HTTPRoute
 
+  - it: kagent_listener_needs_a_host
+    template: gateway-public.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.listeners
+          count: 2
+      - notContains:
+          path: spec.listeners
+          content:
+            name: https-kagent
+          any: true
+
+  - it: listens on HTTPS for the kagent interface when it has a host
+    template: gateway-public.yaml
+    set:
+      public.kagentHost: kagent.example.org
+    asserts:
+      - lengthEqual:
+          path: spec.listeners
+          count: 3
+      - equal:
+          path: spec.listeners[1].hostname
+          value: chat.example.org
+      - equal:
+          path: spec.listeners[2]
+          value:
+            name: https-kagent
+            protocol: HTTPS
+            port: 443
+            hostname: kagent.example.org
+            tls:
+              mode: Terminate
+              certificateRefs:
+                - kind: Secret
+                  name: public-kagent-tls
+            allowedRoutes:
+              namespaces:
+                from: Selector
+                selector:
+                  matchLabels:
+                    agentic.io/public: "true"
+              kinds:
+                - group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+
   - it: proves the domain over HTTP-01 through the http listener
     template: cluster-issuer.yaml
     asserts:

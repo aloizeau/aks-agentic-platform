@@ -1,0 +1,146 @@
+suite: MCP route to kagent
+release:
+  name: gateway
+  namespace: agentgateway-system
+set:
+  tenantId: aaaaaaaa-0000-0000-0000-000000000001
+  gatewayApiAudience: bbbbbbbb-0000-0000-0000-000000000002
+  gatewayClientId: cccccccc-0000-0000-0000-000000000003
+  # With the agents on, so that their issuer could leak into this policy.
+  agents:
+    enabled: true
+    audiences: [agent-one]
+  kagentMcp:
+    enabled: true
+    requestsPerUserPerMinute: 1000000
+tests:
+  - it: mcp_route_is_absent_by_default
+    templates:
+      - kagent-mcp.yaml
+      - policy-kagent-mcp.yaml
+    set:
+      kagentMcp.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: routes /mcp of the internal gateway to kagent, long enough for an agent to answer
+    template: kagent-mcp.yaml
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    asserts:
+      - equal:
+          path: metadata
+          value:
+            name: kagent-mcp
+            namespace: agentgateway-system
+      - equal:
+          path: spec
+          value:
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: Gateway
+                name: ai-gateway
+                sectionName: llm
+            rules:
+              - matches:
+                  - path:
+                      type: PathPrefix
+                      value: /mcp
+                backendRefs:
+                  - group: agentgateway.dev
+                    kind: AgentgatewayBackend
+                    name: kagent-mcp
+                timeouts:
+                  request: 300s
+
+  - it: mcp_route_has_its_own_jwt_policy
+    template: policy-kagent-mcp.yaml
+    asserts:
+      - isKind:
+          of: AgentgatewayPolicy
+      - equal:
+          path: metadata
+          value:
+            name: kagent-mcp
+            namespace: agentgateway-system
+      - equal:
+          path: spec.targetRefs
+          value:
+            - group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              name: kagent-mcp
+      # The whole list: Entra ID only, no agent calls this route.
+      - equal:
+          path: spec.traffic.jwtAuthentication
+          value:
+            mode: Strict
+            providers:
+              - issuer: https://login.microsoftonline.com/aaaaaaaa-0000-0000-0000-000000000001/v2.0
+                audiences:
+                  - bbbbbbbb-0000-0000-0000-000000000002
+                jwks:
+                  remote:
+                    url: https://login.microsoftonline.com/aaaaaaaa-0000-0000-0000-000000000001/discovery/v2.0/keys
+
+  - it: limits the requests of each user
+    template: policy-kagent-mcp.yaml
+    asserts:
+      - equal:
+          path: spec.traffic.rateLimit
+          value:
+            local:
+              - requests: 1000000
+                unit: Minutes
+                key: jwt.oid
+
+  - it: only_allowed_tools_pass
+    template: kagent-mcp.yaml
+    documentSelector:
+      path: kind
+      value: AgentgatewayBackend
+    asserts:
+      - equal:
+          path: spec.policies
+          value:
+            mcp:
+              authorization:
+                action: Allow
+                policy:
+                  matchExpressions:
+                    - mcp.tool.name in ["list_agents","invoke_agent"]
+
+  - it: token_is_passed_through_to_kagent
+    template: kagent-mcp.yaml
+    documentSelector:
+      path: kind
+      value: AgentgatewayBackend
+    asserts:
+      - equal:
+          path: metadata
+          value:
+            name: kagent-mcp
+            namespace: agentgateway-system
+      - equal:
+          path: spec.mcp
+          value:
+            sessionRouting: Stateless
+            targets:
+              - name: kagent
+                static:
+                  host: kagent-controller.kagent.svc.cluster.local
+                  port: 8083
+                  path: /mcp
+                  protocol: StreamableHTTP
+                  policies:
+                    auth:
+                      passthrough: {}
+
+  - it: refuses an empty list of tools
+    template: kagent-mcp.yaml
+    set:
+      kagentMcp.allowedTools: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/kagentMcp/allowedTools': minItems: got 0, want 1"

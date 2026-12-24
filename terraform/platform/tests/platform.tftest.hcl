@@ -1236,6 +1236,159 @@ run "atelet_reads_the_credentials_secret" {
   }
 }
 
+run "gateway_values_carry_the_agents" {
+  command = plan
+
+  variables {
+    agents = {
+      writer = { description = "Writes.", system_prompt = "Write." }
+      reader = { description = "Reads.", system_prompt = "Read." }
+    }
+    agent_token_limit_per_hour            = 3000000
+    mcp_request_limit_per_user_per_minute = 12
+  }
+
+  # The whole document: without public hosts there is no kagent host either.
+  assert {
+    condition = jsonencode(yamldecode(helm_release.gateway.values[1])) == jsonencode({
+      agents = {
+        enabled           = true
+        issuer            = "https://idp.ate-system.svc"
+        audiences         = ["agent-reader", "agent-writer"]
+        tokenLimitPerHour = 3000000
+      }
+      kagentMcp = {
+        enabled                  = true
+        host                     = "kagent-controller.kagent.svc.cluster.local"
+        requestsPerUserPerMinute = 12
+      }
+      public = {}
+    })
+    error_message = "The gateway must accept one audience per agent, limit it, and open the MCP endpoint of kagent."
+  }
+}
+
+# The phase 1 state publishes a kagent host here: the switch alone must hide it.
+run "gateway_values_are_those_of_plan_2_when_disabled" {
+  command = plan
+
+  variables {
+    kagent_enabled = false
+  }
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition     = length(helm_release.gateway.values) == 1
+    error_message = "With kagent_enabled = false the gateway chart gets the values of the platform alone."
+  }
+  assert {
+    condition = jsonencode(yamldecode(helm_release.gateway.values[0])) == jsonencode({
+      tenantId           = "00000000-0000-0000-0000-000000000000"
+      gatewayApiAudience = "33333333-0000-0000-0000-000000000001"
+      gatewayClientId    = "11111111-0000-0000-0000-000000000001"
+      limits = {
+        tokensPerUserPerHour     = 200000
+        requestsPerUserPerMinute = 60
+      }
+      metricsUserLabel = true
+      modelPrices      = {}
+      public = {
+        enabled               = true
+        chatHost              = "agents.example.org"
+        publicIpName          = "pip-agtevt"
+        publicIpResourceGroup = "rg-agtevt"
+        acmeEmail             = "acme@example.org"
+        gatewayClientId       = "11111111-0000-0000-0000-000000000002"
+      }
+    })
+    error_message = "With kagent_enabled = false nothing about kagent may reach the gateway chart."
+  }
+}
+
+run "kagent_host_reaches_the_gateway_only_when_public" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition     = jsonencode(yamldecode(helm_release.gateway.values[1]).public) == jsonencode({ kagentHost = "kagent.example.org" })
+    error_message = "The public Gateway must get the kagent host of phase 1. Without one, see gateway_values_carry_the_agents."
+  }
+}
+
+# The gateway reads the keys of the agents from Substrate. A plan does not show
+# depends_on: read it in the body of the resource.
+run "gateway_waits_for_substrate" {
+  command = plan
+
+  assert {
+    condition = (
+      helm_release.gateway.name == "gateway" &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"gateway\" {", file("gateway.tf"))[1])[0], "helm_release.substrate,")
+    )
+    error_message = "gateway must be installed after substrate."
+  }
+}
+
 run "nothing_from_kagent_when_disabled" {
   command = plan
 

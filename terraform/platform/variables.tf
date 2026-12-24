@@ -186,7 +186,6 @@ variable "agents" {
   }
 }
 
-# tflint-ignore: terraform_unused_declarations
 variable "agent_token_limit_per_hour" {
   description = "Tokens each agent may consume per hour through the gateway."
   type        = number
@@ -202,7 +201,6 @@ variable "agent_token_limit_per_hour" {
   }
 }
 
-# tflint-ignore: terraform_unused_declarations
 variable "mcp_request_limit_per_user_per_minute" {
   description = "Requests each user may send per minute to the kagent MCP endpoint."
   type        = number

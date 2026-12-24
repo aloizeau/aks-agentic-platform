@@ -1,0 +1,20 @@
+{{- if .Values.agents.enabled -}}
+# Where policy-jwt.yaml reads the keys that verify the tokens of the agents.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: substrate-idp
+  namespace: {{ .Release.Namespace }}
+spec:
+  static:
+    host: idp.ate-system.svc
+    port: 443
+  policies:
+    tls:
+      # Its certificate comes from the authority of Substrate. The
+      # kagent-bootstrap chart copies that authority here, under ca.crt.
+      caCertificateRefs:
+        - kind: ConfigMap
+          name: substrate-service-dns-ca
+      sni: idp.ate-system.svc
+{{- end }}

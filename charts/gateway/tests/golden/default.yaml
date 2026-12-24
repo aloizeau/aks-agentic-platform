@@ -1,0 +1,154 @@
+---
+# Source: gateway/templates/model-costs.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-costs
+  namespace: agentgateway-system
+data:
+  # Merged by the proxy over its built-in catalog.
+  catalog.json: "{\"providers\":{\"azure\":{\"models\":{}}}}"
+---
+# Source: gateway/templates/parameters-internal.yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: ai-gateway
+  namespace: agentgateway-system
+spec:
+  service:
+    spec:
+      # The default is LoadBalancer, which would publish the gateway.
+      type: ClusterIP
+  # agentgateway creates this ServiceAccount and names it after the Gateway: it
+  # is the subject the federated credential of phase 1 trusts.
+  serviceAccount:
+    metadata:
+      annotations:
+        azure.workload.identity/client-id: "00000000-0000-0000-0000-000000000000"
+  deployment:
+    spec:
+      template:
+        metadata:
+          labels:
+            azure.workload.identity/use: "true"
+  modelCatalog:
+    sources:
+      - configMap:
+          name: model-costs
+---
+# Source: gateway/templates/policy-jwt.yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: models-jwt
+  namespace: agentgateway-system
+spec:
+  # The route, not the Gateway: other routes bring their own authentication.
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: models
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      providers:
+        - issuer: "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0"
+          audiences:
+            - "00000000-0000-0000-0000-000000000000"
+          jwks:
+            remote:
+              url: "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/discovery/v2.0/keys"
+---
+# Source: gateway/templates/policy-metrics.yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: gateway-metrics
+  namespace: agentgateway-system
+spec:
+  # frontend settings apply to a Gateway only.
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: ai-gateway
+  frontend:
+    metrics:
+      attributes:
+        add:
+          - name: user
+            expression: 'default(jwt.preferred_username, default(jwt.oid, "anonymous"))'
+---
+# Source: gateway/templates/policy-ratelimit.yaml
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: models-rate-limit
+  namespace: agentgateway-system
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: models
+  traffic:
+    rateLimit:
+      # Counted in memory by each proxy replica: N replicas allow up to N times
+      # the limit, and a restart resets it.
+      local:
+        # int64: Helm would print a value over 999999 as 1e+06.
+        - tokens: 200000
+          unit: Hours
+          key: jwt.oid
+        - requests: 60
+          unit: Minutes
+          key: jwt.oid
+---
+# Source: gateway/templates/gateway-internal.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  # Imposed by phase 1, see parameters-internal.yaml.
+  name: ai-gateway
+  namespace: agentgateway-system
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: ai-gateway
+  listeners:
+    - name: llm
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+        # No AgentgatewayModel: a model attached here would bypass the policies
+        # of the models route.
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+---
+# Source: gateway/templates/route-models.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: models
+  namespace: agentgateway-system
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: ai-gateway
+      sectionName: llm
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      # "*": every AgentgatewayModel whose parentRef is this route.
+      backendRefs:
+        - group: agentgateway.dev
+          kind: AgentgatewayModel
+          name: "*"

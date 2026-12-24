@@ -1,0 +1,57 @@
+{{- if .Values.kagentMcp.enabled -}}
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: kagent-mcp
+  namespace: {{ .Release.Namespace }}
+spec:
+  mcp:
+    # kagent keeps no MCP session either.
+    sessionRouting: Stateless
+    targets:
+      - name: kagent
+        static:
+          host: {{ .Values.kagentMcp.host | quote }}
+          port: {{ .Values.kagentMcp.port | int64 }}
+          path: /mcp
+          protocol: StreamableHTTP
+          policies:
+            auth:
+              # The gateway removes the token once checked. kagent reads the user
+              # from it: send it on.
+              passthrough: {}
+  policies:
+    mcp:
+      authorization:
+        action: Allow
+        policy:
+          matchExpressions:
+            - {{ printf "mcp.tool.name in %s" (toJson .Values.kagentMcp.allowedTools) | quote }}
+---
+# policy-kagent-mcp.yaml protects this route: the policies of the models route do
+# not apply here.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: kagent-mcp
+  namespace: {{ .Release.Namespace }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: ai-gateway
+      sectionName: llm
+  rules:
+    # The longest prefix wins over the "/" of the models route.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /mcp
+      backendRefs:
+        - group: agentgateway.dev
+          kind: AgentgatewayBackend
+          name: kagent-mcp
+      # invoke_agent answers when the agent is done.
+      timeouts:
+        request: 300s
+{{- end }}

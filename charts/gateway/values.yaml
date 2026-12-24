@@ -20,11 +20,35 @@ metricsUserLabel: true
 # A model that is not listed keeps the price of the catalog built into the proxy.
 modelPrices: {}
 
+# Agents of kagent as callers of the models. They carry no Entra ID token: Agent
+# Substrate signs theirs.
+agents:
+  enabled: false
+  # "iss" of their tokens.
+  issuer: https://idp.ate-system.svc
+  # One audience per agent, required when enabled: it is accepted, limited and
+  # shown in the metrics. Whoever writes the ModelConfig of an agent chooses it:
+  # a quota label, not a proof of identity.
+  audiences: []
+  tokenLimitPerHour: 200000
+
+# The MCP endpoint of kagent, under /mcp of the internal gateway, for users only.
+kagentMcp:
+  enabled: false
+  host: kagent-controller.kagent.svc.cluster.local
+  port: 8083
+  # kagent offers 27 tools, among them code execution and session deletion: the
+  # others are hidden and refused.
+  allowedTools: [list_agents, invoke_agent]
+  requestsPerUserPerMinute: 30
+
 public:
   # true: a second Gateway on the static public IP, with a Let's Encrypt
   # certificate. The values below are required then.
   enabled: false
   chatHost: ""
+  # Host of the kagent interface. Empty: no listener for it.
+  kagentHost: ""
   publicIpName: ""
   publicIpResourceGroup: ""
   acmeEmail: ""

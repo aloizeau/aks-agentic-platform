@@ -20,3 +20,27 @@ spec:
           jwks:
             remote:
               url: {{ printf "%s/discovery/v2.0/keys" $authority | quote }}
+        {{- with .Values.agents }}
+        {{- if .enabled }}
+        # The agents of kagent. While these keys cannot be read, only this
+        # provider is missing: the tokens of the users stay accepted.
+        - issuer: {{ .issuer | quote }}
+          audiences:
+            {{- toYaml .audiences | nindent 12 }}
+          jwks:
+            remote:
+              jwksPath: openid/v1/jwks
+              backendRef:
+                group: agentgateway.dev
+                kind: AgentgatewayBackend
+                name: substrate-idp
+                port: 443
+    # The same keys sign other tokens (worker-for-actor/...): only actors call
+    # the models.
+    authorization:
+      action: Require
+      policy:
+        matchExpressions:
+          - {{ printf `jwt.iss != %q || jwt.sub.startsWith("actor/")` .issuer | quote }}
+        {{- end }}
+        {{- end }}

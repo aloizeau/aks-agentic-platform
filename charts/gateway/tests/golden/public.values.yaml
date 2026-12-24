@@ -1,0 +1,8 @@
+# The values of version 0.2.0 that publish the chat: they do not follow ci/.
+public:
+  enabled: true
+  chatHost: chat.example.org
+  publicIpName: pip-example
+  publicIpResourceGroup: rg-example
+  acmeEmail: acme@example.org
+  gatewayClientId: 00000000-0000-0000-0000-000000000000

@@ -1,0 +1,6 @@
+# Fake values: CI also renders and validates the chart with these.
+agents:
+  enabled: true
+  audiences: [agent-one, agent-two]
+kagentMcp:
+  enabled: true
