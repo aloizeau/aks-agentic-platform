@@ -1105,6 +1105,137 @@ run "kagent_bootstrap_release" {
   }
 }
 
+run "substrate_releases_are_pinned_and_ordered" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for r in [helm_release.substrate_podcert[0], helm_release.substrate_atelet[0], helm_release.substrate[0]] :
+      r.repository == "oci://ghcr.io/kagent-dev/substrate/helm" && r.version == "1.1.0" && r.chart == r.name &&
+      r.wait == true && r.atomic == true && r.timeout == 600
+    ])
+    error_message = "The three Substrate releases must be 1.1.0 from ghcr.io, atomic, with ten minutes."
+  }
+  # The names matter: substrate-atelet names its objects after the release "substrate".
+  assert {
+    condition = (
+      helm_release.substrate_podcert[0].name == "substrate-podcert" &&
+      helm_release.substrate_podcert[0].namespace == "podcertificate-controller-system" &&
+      helm_release.substrate_atelet[0].name == "substrate-atelet" &&
+      helm_release.substrate_atelet[0].namespace == "ate-system" &&
+      helm_release.substrate[0].name == "substrate" &&
+      helm_release.substrate[0].namespace == "ate-system" &&
+      helm_release.substrate[0].wait_for_jobs == true
+    )
+    error_message = "Each release goes to the namespace of the upstream install, and substrate waits for its bucket Job."
+  }
+  # A plan does not show depends_on: read it in the body of the resources.
+  assert {
+    condition = (
+      helm_release.substrate[0].name == "substrate" &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"substrate_podcert\" {", file("kagent.tf"))[1])[0], "depends_on = [helm_release.kagent_bootstrap]") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"substrate_atelet\" {", file("kagent.tf"))[1])[0], "helm_release.substrate_podcert,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"substrate_atelet\" {", file("kagent.tf"))[1])[0], "kubernetes_secret_v1.rustfs_credentials,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"substrate\" {", file("kagent.tf"))[1])[0], "depends_on = [helm_release.substrate_atelet]")
+    )
+    error_message = "Order: kagent-bootstrap, substrate-podcert, substrate-atelet (after the RustFS Secret), substrate."
+  }
+}
+
+# The values only the kagent CLI sets, and RustFS. Whole documents: a value
+# added here, a client certificate for PostgreSQL for instance, fails the test.
+run "substrate_values_match_the_installer" {
+  command = plan
+
+  assert {
+    condition = jsonencode(yamldecode(helm_release.substrate[0].values[0])) == jsonencode({
+      preview = ["PerTemplateSnapshotLocation", "GoldenEgressPolicy"]
+      ateApi = {
+        authorization = {
+          bootstrapOwners = [
+            "spiffe://cluster.local/ns/kagent/sa/kagent-controller",
+            "system:serviceaccount:ate-system:ate-client",
+          ]
+        }
+      }
+      atenetRouter       = { ingressAllowedSPIFFEIDs = ["spiffe://cluster.local/ns/kagent/sa/kagent-controller"] }
+      atenetEgress       = { serviceDNSHostname = "*.kagent.svc" }
+      credentialProvider = { namespacePolicies = [{ atespace = "kagent", allowedNamespaces = ["kagent"] }] }
+      atelet             = { enabled = false }
+      rustfs             = { enabled = true, storageSize = "5Gi" }
+    })
+    error_message = "substrate must get the values the kagent CLI sets, and RustFS with 5Gi."
+  }
+  assert {
+    condition = jsonencode(yamldecode(helm_release.substrate_atelet[0].values[0])) == jsonencode({
+      preview = ["PerTemplateSnapshotLocation", "GoldenEgressPolicy"]
+      objectStore = {
+        backend           = "s3"
+        endpoint          = "http://rustfs.ate-system.svc:9000"
+        region            = "us-east-1"
+        pathStyle         = true
+        credentialsSecret = "kagent-rustfs-credentials"
+      }
+    })
+    error_message = "substrate-atelet must get the same preview gates and the bundled RustFS."
+  }
+}
+
+run "rustfs_keys_are_not_in_the_plan" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for v in helm_release.substrate[0].values : !can(yamldecode(v).rustfs.accessKey) && !can(yamldecode(v).rustfs.secretKey)
+    ])
+    error_message = "The RustFS keys must not be in the values."
+  }
+  assert {
+    condition     = helm_release.substrate[0].set == null
+    error_message = "The RustFS keys must not be in set, which the plan shows."
+  }
+  assert {
+    condition = jsonencode(nonsensitive([for s in helm_release.substrate[0].set_sensitive : s.name])) == jsonencode([
+      "rustfs.accessKey", "rustfs.secretKey",
+    ])
+    error_message = "The RustFS keys must go through set_sensitive."
+  }
+}
+
+# Applied against the mocks: the generated keys are unknown in a plan.
+run "atelet_reads_the_credentials_secret" {
+  command = apply
+
+  assert {
+    condition = (
+      kubernetes_secret_v1.rustfs_credentials[0].metadata[0].name == yamldecode(helm_release.substrate_atelet[0].values[0]).objectStore.credentialsSecret &&
+      kubernetes_secret_v1.rustfs_credentials[0].metadata[0].name == "kagent-rustfs-credentials" &&
+      kubernetes_secret_v1.rustfs_credentials[0].metadata[0].namespace == helm_release.substrate_atelet[0].namespace
+    )
+    error_message = "atelet must read the Secret kagent-rustfs-credentials of its namespace."
+  }
+  # The same two keys for atelet and for the RustFS server of the substrate release.
+  assert {
+    condition = nonsensitive(
+      jsonencode(kubernetes_secret_v1.rustfs_credentials[0].data) == jsonencode({
+        AWS_ACCESS_KEY_ID     = random_password.rustfs_access_key[0].result
+        AWS_SECRET_ACCESS_KEY = random_password.rustfs_secret_key[0].result
+      }) &&
+      jsonencode([for s in helm_release.substrate[0].set_sensitive : s.value]) == jsonencode([
+        random_password.rustfs_access_key[0].result,
+        random_password.rustfs_secret_key[0].result,
+      ])
+    )
+    error_message = "The Secret and the substrate release must hold the same two keys."
+  }
+  assert {
+    condition = alltrue([
+      for p in [random_password.rustfs_access_key[0], random_password.rustfs_secret_key[0]] : p.length == 32 && p.special == false
+    ]) && nonsensitive(random_password.rustfs_access_key[0].result != random_password.rustfs_secret_key[0].result)
+    error_message = "Two different keys of 32 alphanumeric characters."
+  }
+}
+
 run "nothing_from_kagent_when_disabled" {
   command = plan
 
@@ -1119,7 +1250,13 @@ run "nothing_from_kagent_when_disabled" {
       length(kubernetes_namespace_v1.podcert) == 0 &&
       length(helm_release.kagent_crds) == 0 &&
       length(helm_release.substrate_crds) == 0 &&
-      length(helm_release.kagent_bootstrap) == 0
+      length(helm_release.kagent_bootstrap) == 0 &&
+      length(helm_release.substrate_podcert) == 0 &&
+      length(helm_release.substrate_atelet) == 0 &&
+      length(helm_release.substrate) == 0 &&
+      length(random_password.rustfs_access_key) == 0 &&
+      length(random_password.rustfs_secret_key) == 0 &&
+      length(kubernetes_secret_v1.rustfs_credentials) == 0
     )
     error_message = "With kagent_enabled = false nothing of kagent.tf may exist."
   }

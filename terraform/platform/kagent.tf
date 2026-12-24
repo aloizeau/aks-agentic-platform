@@ -83,7 +83,7 @@ resource "helm_release" "kagent_bootstrap" {
   name      = "kagent-bootstrap"
   namespace = local.kagent_namespace
   chart     = "${path.module}/../../charts/kagent-bootstrap"
-  version   = "0.1.0"
+  version   = "0.1.1"
 
   values = [yamlencode({
     keyVaultUrl = local.azure.key_vault_uri
@@ -117,4 +117,128 @@ resource "helm_release" "kagent_bootstrap" {
     kubernetes_namespace_v1.substrate,
     kubernetes_namespace_v1.podcert,
   ]
+}
+
+# RustFS keeps the snapshots of the agents. The substrate chart takes its two keys
+# as plain values only, and atelet reads them from a Secret: both come from here.
+# Unlike the other generated secrets they are in the state (see SECURITY.md):
+# the mocked providers of terraform test cannot simulate an ephemeral resource.
+resource "random_password" "rustfs_access_key" {
+  count = var.kagent_enabled ? 1 : 0
+
+  length  = 32
+  special = false
+}
+
+resource "random_password" "rustfs_secret_key" {
+  count = var.kagent_enabled ? 1 : 0
+
+  length  = 32
+  special = false
+}
+
+resource "kubernetes_secret_v1" "rustfs_credentials" {
+  count = var.kagent_enabled ? 1 : 0
+
+  metadata {
+    name      = local.rustfs_secret_name
+    namespace = local.substrate_namespace
+  }
+
+  data = {
+    AWS_ACCESS_KEY_ID     = random_password.rustfs_access_key[0].result
+    AWS_SECRET_ACCESS_KEY = random_password.rustfs_secret_key[0].result
+  }
+
+  depends_on = [kubernetes_namespace_v1.substrate]
+}
+
+# Agent Substrate, in the order of `kagent install`: the pod certificate signer,
+# atelet, then the control plane.
+resource "helm_release" "substrate_podcert" {
+  count = var.kagent_enabled ? 1 : 0
+
+  name       = "substrate-podcert"
+  namespace  = local.podcert_namespace
+  repository = "oci://ghcr.io/kagent-dev/substrate/helm"
+  chart      = "substrate-podcert"
+  version    = "1.1.0"
+
+  wait    = true
+  atomic  = true
+  timeout = 600
+
+  depends_on = [helm_release.kagent_bootstrap]
+}
+
+# Its own chart: the one inside substrate is deprecated.
+resource "helm_release" "substrate_atelet" {
+  count = var.kagent_enabled ? 1 : 0
+
+  name       = "substrate-atelet"
+  namespace  = local.substrate_namespace
+  repository = "oci://ghcr.io/kagent-dev/substrate/helm"
+  chart      = "substrate-atelet"
+  version    = "1.1.0"
+
+  values = [yamlencode({
+    preview = local.substrate_preview
+    objectStore = {
+      backend           = "s3"
+      endpoint          = "http://rustfs.${local.substrate_namespace}.svc:9000"
+      region            = "us-east-1"
+      pathStyle         = true
+      credentialsSecret = local.rustfs_secret_name
+    }
+  })]
+
+  wait    = true
+  atomic  = true
+  timeout = 600
+
+  depends_on = [
+    helm_release.substrate_podcert,
+    kubernetes_secret_v1.rustfs_credentials,
+  ]
+}
+
+resource "helm_release" "substrate" {
+  count = var.kagent_enabled ? 1 : 0
+
+  name       = "substrate"
+  namespace  = local.substrate_namespace
+  repository = "oci://ghcr.io/kagent-dev/substrate/helm"
+  chart      = "substrate"
+  version    = "1.1.0"
+
+  # What the kagent CLI sets and the chart does not default to.
+  values = [yamlencode({
+    preview = local.substrate_preview
+    ateApi = {
+      authorization = {
+        bootstrapOwners = [
+          local.kagent_controller_spiffe_id,
+          "system:serviceaccount:${local.substrate_namespace}:ate-client",
+        ]
+      }
+    }
+    atenetRouter       = { ingressAllowedSPIFFEIDs = [local.kagent_controller_spiffe_id] }
+    atenetEgress       = { serviceDNSHostname = "*.${local.kagent_namespace}.svc" }
+    credentialProvider = { namespacePolicies = [{ atespace = local.kagent_namespace, allowedNamespaces = [local.kagent_namespace] }] }
+    atelet             = { enabled = false }
+    rustfs             = { enabled = true, storageSize = "5Gi" }
+  })]
+
+  set_sensitive = [
+    { name = "rustfs.accessKey", value = random_password.rustfs_access_key[0].result, type = "string" },
+    { name = "rustfs.secretKey", value = random_password.rustfs_secret_key[0].result, type = "string" },
+  ]
+
+  # The Job that creates the snapshot bucket is waited for too.
+  wait          = true
+  wait_for_jobs = true
+  atomic        = true
+  timeout       = 600
+
+  depends_on = [helm_release.substrate_atelet]
 }

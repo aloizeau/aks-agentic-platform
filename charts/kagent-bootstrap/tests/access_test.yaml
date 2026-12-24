@@ -174,7 +174,7 @@ tests:
     template: externalsecrets-substrate.yaml
     asserts:
       - hasDocuments:
-          count: 3
+          count: 2
       - isKind:
           of: ExternalSecret
       - equal:
@@ -217,27 +217,6 @@ tests:
               - secretKey: password
                 remoteRef: { key: pg-substrate-readwrite }
         documentIndex: 1
-
-  - it: gives atelet the RustFS keys under the names it reads
-    template: externalsecrets-substrate.yaml
-    documentIndex: 2
-    asserts:
-      - equal:
-          path: metadata
-          value: { name: kagent-rustfs-credentials, namespace: ate-system }
-      - equal:
-          path: spec
-          value:
-            refreshInterval: 1h
-            secretStoreRef: { kind: SecretStore, name: keyvault }
-            target:
-              name: kagent-rustfs-credentials
-              creationPolicy: Owner
-            data:
-              - secretKey: AWS_ACCESS_KEY_ID
-                remoteRef: { key: rustfs-access-key }
-              - secretKey: AWS_SECRET_ACCESS_KEY
-                remoteRef: { key: rustfs-secret-key }
 
   # The issuer is compared as is: AKS ends it with a slash.
   - it: tells the Substrate API to trust the tokens of the cluster
