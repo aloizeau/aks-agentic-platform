@@ -115,6 +115,36 @@ tests:
                 remoteRef:
                   key: librechat-mongodb-root-password
 
+  # Meilisearch loads its whole Secret as environment variables.
+  - it: gives Meilisearch a Secret with the master key alone
+    template: externalsecret-meilisearch.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ExternalSecret
+      - isAPIVersion:
+          of: external-secrets.io/v1
+      - equal:
+          path: metadata
+          value:
+            name: librechat-meilisearch
+            namespace: librechat
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef:
+              kind: SecretStore
+              name: key-vault
+            target:
+              name: librechat-meilisearch
+              creationPolicy: Owner
+            data:
+              - secretKey: MEILI_MASTER_KEY
+                remoteRef:
+                  key: librechat-meili-key
+
   - it: publishes nothing without a public host
     template: httproute.yaml
     asserts:

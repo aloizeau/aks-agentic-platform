@@ -19,7 +19,7 @@ resource "helm_release" "librechat_support" {
   name      = "librechat-support"
   namespace = local.librechat_namespace
   chart     = "${path.module}/../../charts/librechat-support"
-  version   = "0.1.0"
+  version   = "0.2.0"
 
   values = [yamlencode({
     keyVaultUrl      = local.azure.key_vault_uri
@@ -65,8 +65,12 @@ resource "helm_release" "librechat" {
     fullnameOverride = "librechat"
 
     global      = { librechat = { existingSecretName = "librechat-credentials-env" } }
-    meilisearch = { auth = { existingMasterKeySecret = "librechat-credentials-env" } }
-    mongodb     = { auth = { existingSecret = "librechat-mongodb" } }
+    meilisearch = { auth = { existingMasterKeySecret = "librechat-meilisearch" } }
+    mongodb = {
+      auth = { existingSecret = "librechat-mongodb" }
+      # ReadWriteOnce data volume, as for LibreChat below.
+      updateStrategy = { type = "Recreate" }
+    }
 
     librechat = {
       # A ConfigMap: nothing secret here.
@@ -109,7 +113,8 @@ resource "helm_release" "librechat" {
   })]
 
   # Helm does not wait for an ExternalSecret: the pods wait for their Secrets,
-  # then start.
+  # then start. If a first install times out, atomic uninstalls the release: look
+  # at the ExternalSecrets (kubectl get externalsecret -n librechat).
   wait    = true
   atomic  = true
   timeout = 600

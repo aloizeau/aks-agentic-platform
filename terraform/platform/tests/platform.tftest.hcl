@@ -680,9 +680,10 @@ run "librechat_release" {
       helm_release.librechat.chart == "librechat" &&
       helm_release.librechat.version == "3.2.4" &&
       helm_release.librechat.wait == true &&
+      helm_release.librechat.atomic == true &&
       helm_release.librechat.timeout == 600
     )
-    error_message = "LibreChat must be the official chart 3.2.4, given ten minutes to start."
+    error_message = "LibreChat must be the official chart 3.2.4, given ten minutes to start and rolled back otherwise."
   }
   # A plan does not show depends_on: read it in the body of the resource.
   assert {
@@ -700,11 +701,14 @@ run "librechat_release" {
       ingress           = { enabled = false }
       librechat         = null
       librechat-rag-api = { enabled = false }
-      meilisearch       = { auth = { existingMasterKeySecret = "librechat-credentials-env" } }
-      mongodb           = { auth = { existingSecret = "librechat-mongodb" } }
-      updateStrategy    = { type = "Recreate" }
+      meilisearch       = { auth = { existingMasterKeySecret = "librechat-meilisearch" } }
+      mongodb = {
+        auth           = { existingSecret = "librechat-mongodb" }
+        updateStrategy = { type = "Recreate" }
+      }
+      updateStrategy = { type = "Recreate" }
     })
-    error_message = "The chart must read the two Secrets, name its Service librechat, and have no ingress nor RAG."
+    error_message = "Each workload must read its own Secret, the two with a disk must stop before they restart, the Service is librechat, no ingress nor RAG."
   }
   assert {
     condition = yamldecode(helm_release.librechat.values[0]).librechat.configEnv == {
