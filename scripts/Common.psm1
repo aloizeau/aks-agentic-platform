@@ -202,6 +202,13 @@ function Get-ClusterPowerState {
 function Get-PlatformTarget {
     param([Parameter(Mandatory)][string]$Prefix)
 
+    # Without them, terraform init fails with an error that names no remedy.
+    foreach ($file in 'backend.hcl', 'platform/backend.hcl') {
+        if (-not (Test-Path (Join-Path $script:terraformDirectory $file))) {
+            throw "Fichier terraform/$file introuvable : l'état Terraform n'est pas configuré sur ce poste. Lancez bootstrap-state.ps1, puis relancez ce script."
+        }
+    }
+
     $null = Initialize-Terraform
     $target = @{}
     foreach ($name in 'resource_group_name', 'cluster_name') {

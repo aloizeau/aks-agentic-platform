@@ -65,7 +65,7 @@ Describe 'Scripts' {
         $fake.modelQuota = 100
         $fake.stateList = @()
         $fake.scope = 'api://fake-gateway/access_as_user'
-        $fake.published = @('gpt-high (foundry)', 'gpt-light (foundry)')
+        $fake.published = @('gpt-high-foundry', 'gpt-light-foundry')
         $fake.token = 'FAKE-TOKEN-do-not-print-4f9c'
         $fake.anonymousStatus = 401
         $fake.requests = [Collections.Generic.List[object]]::new()
@@ -238,6 +238,7 @@ Describe 'Scripts' {
             if ($script -like '*-platform.ps1') {
                 $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('update') @{ name = 'gateway' } @{ name = 'gateway' })
                 New-Item -ItemType Directory -Path (Join-Path $terraformDir 'platform') -Force | Out-Null
+                foreach ($file in 'backend.hcl', 'platform/backend.hcl') { Set-Content -Path (Join-Path $terraformDir $file) -Value 'key = "x"' }
             }
             & (Join-Path $scripts $script) @parameters
             Remove-Item -Path (Join-Path $terraformDir 'backend.hcl') -ErrorAction Ignore
@@ -472,10 +473,23 @@ Describe 'Scripts' {
         BeforeEach {
             $script:platformDir = Join-Path $terraformDir 'platform'
             New-Item -ItemType Directory -Path $platformDir -Force | Out-Null
+            foreach ($root in $terraformDir, $platformDir) { Set-Content -Path (Join-Path $root 'backend.hcl') -Value 'key = "x"' }
             $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('create') $null @{ name = 'gateway' })
         }
 
-        AfterEach { Remove-Item -Path $platformDir -Recurse -Force -ErrorAction Ignore }
+        AfterEach { Remove-Item -Path $platformDir, (Join-Path $terraformDir 'backend.hcl') -Recurse -Force -ErrorAction Ignore }
+
+        It '<script> names bootstrap-state.ps1, without calling Terraform, when <missing> is missing' -ForEach @(
+            foreach ($script in 'deploy-platform.ps1', 'destroy-platform.ps1', 'Test-Platform.ps1') {
+                foreach ($missing in 'backend.hcl', 'platform/backend.hcl') { @{ script = $script; missing = $missing } }
+            }
+        ) {
+            Remove-Item -Path (Join-Path $terraformDir $missing)
+            $parameters = @{ SubscriptionId = $subscription }
+            if ($script -ne 'Test-Platform.ps1') { $parameters.Confirm = $false }
+            { & (Join-Path $scripts $script) @parameters } | Should -Throw "*terraform/$missing*bootstrap-state.ps1*"
+            $fake.calls -match '^terraform ' | Should -BeNullOrEmpty
+        }
 
         It '<script> refuses a stopped cluster before any terraform plan' -ForEach @(
             @{ script = 'deploy-platform.ps1' }, @{ script = 'destroy-platform.ps1' }
@@ -590,9 +604,15 @@ Describe 'Scripts' {
         BeforeEach {
             $script:previousKubeconfig = $env:KUBECONFIG
             $env:KUBECONFIG = 'own-kubeconfig'
+            $script:platformDir = Join-Path $terraformDir 'platform'
+            New-Item -ItemType Directory -Path $platformDir -Force | Out-Null
+            foreach ($root in $terraformDir, $platformDir) { Set-Content -Path (Join-Path $root 'backend.hcl') -Value 'key = "x"' }
         }
 
-        AfterEach { $env:KUBECONFIG = $previousKubeconfig }
+        AfterEach {
+            $env:KUBECONFIG = $previousKubeconfig
+            Remove-Item -Path $platformDir, (Join-Path $terraformDir 'backend.hcl') -Recurse -Force -ErrorAction Ignore
+        }
 
         It 'returns 0 with one OUI line per check, through a port-forward and a temporary kubeconfig' {
             & $testPlatform -SubscriptionId $subscription
@@ -606,7 +626,7 @@ Describe 'Scripts' {
             $fake.forwardKubeconfig | Should -Be $fake.kubeconfig
             $fake.requests | Should -HaveCount 4
             $fake.requests[0].Authorization | Should -BeNullOrEmpty
-            $fake.requests[2].Model | Should -Be 'gpt-light (foundry)'
+            $fake.requests[2].Model | Should -Be 'gpt-light-foundry'
             $fake.requests.NoProxy | Should -Not -Contain $false
             $fake.requests.Silenced | Should -Not -Contain $false
 
@@ -623,11 +643,11 @@ Describe 'Scripts' {
         }
 
         It 'returns 1 when a published model is not listed' {
-            $fake.published = @('gpt-light (foundry)')
+            $fake.published = @('gpt-light-foundry')
             Mock Invoke-WebRequest { [pscustomobject]@{ StatusCode = 200; Content = '{"data":[]}' } }
             & $testPlatform -SubscriptionId $subscription
             $LASTEXITCODE | Should -Be 1
-            $fake.messages -match '^NON .*gpt-light \(foundry\)' | Should -Not -BeNullOrEmpty
+            $fake.messages -match '^NON .*absent\(s\) : gpt-light-foundry$' | Should -Not -BeNullOrEmpty
         }
 
         It 'never writes the token, even with -Verbose and -Debug and a failing request that quotes it' {
@@ -676,7 +696,7 @@ Describe 'Scripts' {
         }
 
         It 'fails clearly when no published model starts with gpt-light' {
-            $fake.published = @('gpt-high (foundry)')
+            $fake.published = @('gpt-high-foundry')
             { & $testPlatform -SubscriptionId $subscription } | Should -Throw '*gpt-light*'
             $fake.calls -match '^start ' | Should -BeNullOrEmpty
         }
