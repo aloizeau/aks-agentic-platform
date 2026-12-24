@@ -93,6 +93,16 @@ The tool server of kagent runs in read-only mode, with its Kubernetes tools only
 
 **It can still read pod logs and ConfigMaps in these namespaces.** `cluster-observer` does not have the log tool, `k8s_get_pod_logs`, but any user of the kagent UI can give it to an agent. The instructions of an agent are not a security control.
 
+### No shell in the agents
+
+kagent gives every agent a built-in shell, unless `config.runtimeDefaults.builtinTools.disableBash` is `true`: [terraform/platform/kagent.tf](terraform/platform/kagent.tf) sets it. **With a shell, the `tools` list of an agent would restrict nothing.** Agent Substrate opens the whole address of the tool server to an agent that uses one of its tools, and the server asks for no credential: from its shell, `cluster-observer` could call any tool registered there, `k8s_get_pod_logs` included, and any LibreChat user could ask it to.
+
+- The setting applies to all the agents that run on the kagent runtime, those created in the kagent UI included. It does not cover the sandboxes that a user of the kagent UI can run code in (above).
+- The other built-in tools stay: `read_file`, `write_file`, `edit_file`, `list_files`, `grep_file` and `ask_user`. kagent can disable the last three, not the first three. According to the sources, the file tools neither run a command nor open a connection, and see only the sandbox of the agent. The tokens of the agents are added outside it, by the outbound proxy.
+- To give the shell back, for skills that come with scripts for example, set the value to `false` and change the test `agents_have_no_shell`. Every agent gets it: first give the tool server only the tools that all of them may use.
+
+This was read in the sources and checked in the rendered chart, not on a cluster.
+
 ### Worker pods with elevated rights
 
 The agents run in shared worker pods, in gVisor sandboxes. These pods run as root with host directories, no seccomp filter and capabilities such as `SYS_ADMIN` and `NET_ADMIN`. The namespaces `kagent` and `ate-system` therefore allow the Pod Security level `privileged`: **whoever can create pods there can take over a node**. Do not run anything else in them.

@@ -70,8 +70,9 @@ resource "helm_release" "oauth2_proxy_kagent" {
     }
 
     # Created by the portal chart. The label makes the workload identity webhook
-    # project the token oauth2-proxy presents instead of a client secret.
-    serviceAccount = { enabled = false, name = "oauth2-proxy" }
+    # project the token oauth2-proxy presents instead of a client secret, in a
+    # volume of its own: the token for the Kubernetes API, unused, stays out.
+    serviceAccount = { enabled = false, name = "oauth2-proxy", automountServiceAccountToken = false }
     podLabels      = { "azure.workload.identity/use" = "true" }
 
     extraArgs = {
@@ -82,6 +83,9 @@ resource "helm_release" "oauth2_proxy_kagent" {
       scope                           = "openid profile email"
       "code-challenge-method"         = "S256"
       "skip-provider-button"          = true
+
+      # The check of the nonce is off by default.
+      "insecure-oidc-skip-nonce" = false
 
       # Entra ID decides who may sign in: the application requires an assignment.
       "email-domain" = "*"

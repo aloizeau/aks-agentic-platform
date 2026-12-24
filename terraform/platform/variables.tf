@@ -174,7 +174,7 @@ variable "agents" {
         - Les modèles s'appellent par un alias : gpt-high, gpt-medium, gpt-light. Ils sont servis par Azure depuis une ressource créée, par défaut, dans une région européenne. Le lieu de traitement dépend du type de déploiement : un déploiement « DataZone » reste dans l'Union européenne, un déploiement « Global » peut traiter une requête dans une autre région. Par défaut, gpt-high est « Global », les deux autres sont « DataZone ».
         - Un modèle local, hébergé dans le cluster, peut être publié en option par la même passerelle.
         - Les agents tournent avec kagent. Un agent est mis en veille dès qu'il a répondu et reprend au message suivant.
-        Tu n'as aucun outil : tu ne vois ni l'état du cluster ni la configuration réelle. Si la réponse n'est pas dans ce texte, dis-le au lieu de supposer.
+        Tu n'as aucun outil sur la plateforme : tu ne vois ni l'état du cluster ni la configuration réelle. Si la réponse n'est pas dans ce texte, dis-le au lieu de supposer.
       EOT
     }
     # Every tool listed only reads. No tool that reads pod logs. The namespaces

@@ -1532,6 +1532,7 @@ run "kagent_is_pinned_and_in_trusted_proxy_mode" {
           apiEndpoint = "dns:///api.ate-system.svc:443"
           routerUrl   = "https://atenet-router.ate-system.svc:443"
         }
+        runtimeDefaults = { builtinTools = { disableBash = true } }
       }
       harnesses = { enabled = false }
       providers = null
@@ -1564,6 +1565,17 @@ run "kagent_is_pinned_and_in_trusted_proxy_mode" {
       strcontains(split("\n}\n", split("resource \"helm_release\" \"${helm_release.kagent[0].name}\" {", file("kagent.tf"))[1])[0], dependency)
     ])
     error_message = "kagent must be installed after kagent-bootstrap, substrate and librechat-support."
+  }
+}
+
+# From a shell, an agent could call every tool of the tool server, whatever its
+# own list says: Substrate opens the whole origin to it.
+run "agents_have_no_shell" {
+  command = plan
+
+  assert {
+    condition     = try(yamldecode(helm_release.kagent[0].values[0]).config.runtimeDefaults.builtinTools.disableBash, false) == true
+    error_message = "The runtime of the agents must not offer its built-in shell."
   }
 }
 
@@ -2068,11 +2080,11 @@ run "oauth2_proxy_uses_federated_auth_and_no_secret" {
 
   assert {
     condition = (
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).serviceAccount == { enabled = false, name = "oauth2-proxy" } &&
+      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).serviceAccount == { enabled = false, name = "oauth2-proxy", automountServiceAccountToken = false } &&
       yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).config.existingSecret == "oauth2-proxy-kagent" &&
       jsonencode(yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).config.requiredSecretKeys) == jsonencode(["client-id", "cookie-secret"])
     )
-    error_message = "The ServiceAccount and the Secret come from the portal chart, without a client secret."
+    error_message = "The ServiceAccount and the Secret come from the portal chart, without a client secret or a token for the Kubernetes API."
   }
 
   assert {
@@ -2191,6 +2203,76 @@ run "cookie_lives_55_minutes" {
       yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["cookie-samesite"] == "lax"
     )
     error_message = "The session must end before the ID token it carries, about an hour. There is no refresh token."
+  }
+}
+
+run "oauth2_proxy_flags_are_the_expected_ones" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  # The whole list: skip-auth-regex, skip-auth-route, skip-jwt-bearer-tokens,
+  # trusted-ip or skip-auth-strip-headers would let requests through, or their
+  # headers, without a sign-in.
+  assert {
+    condition = jsonencode(sort(keys(yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs))) == jsonencode([
+      "api-route",
+      "code-challenge-method",
+      "cookie-expire",
+      "cookie-samesite",
+      "cookie-secure",
+      "email-domain",
+      "entra-id-federated-token-auth",
+      "insecure-oidc-skip-nonce",
+      "oidc-email-claim",
+      "oidc-issuer-url",
+      "pass-authorization-header",
+      "provider",
+      "redirect-url",
+      "reverse-proxy",
+      "scope",
+      "skip-provider-button",
+      "trusted-proxy-ip",
+      "upstream",
+    ])
+    error_message = "A flag was added or removed: check that nothing bypasses the sign-in, then update this list."
+  }
+
+  # oauth2-proxy skips this check by default.
+  assert {
+    condition     = try(yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["insecure-oidc-skip-nonce"], true) == false
+    error_message = "The nonce of the ID token must be verified."
   }
 }
 

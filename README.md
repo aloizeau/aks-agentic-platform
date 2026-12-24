@@ -129,10 +129,12 @@ az keyvault secret set --vault-name kv-<prefix> --name scaleway-api-key --value 
 
 With `kagent_enabled` (on by default), the platform installs [kagent](https://github.com/kagent-dev/kagent) and publishes two agents. Both answer in French and call `gpt-medium` through the internal gateway, with a short-lived token that Agent Substrate signs: they have no API key.
 
-| Agent | What it does | Tools |
+| Agent | What it does | Tools on the cluster |
 |---|---|---|
 | `platform-guide` | Explains the architecture of the platform, from its instructions alone | None |
 | `cluster-observer` | Describes the state of the namespaces `kagent`, `agentgateway-system` and `librechat`. It has no access to the others, nor to the nodes | `k8s_get_resources`, `k8s_describe_resource`, `k8s_get_events` |
+
+kagent adds a few built-in tools to every agent: reading, writing and searching files inside its own sandbox, and asking the user a question. The built-in shell is disabled, for the reason given in [SECURITY.md](SECURITY.md#no-shell-in-the-agents).
 
 An agent is put to sleep as soon as it has answered, and resumes at the next message.
 

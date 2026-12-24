@@ -48,19 +48,21 @@ function Send-Request {
         Verbose            = $false
         Debug              = $false
     }
+    # PowerShell 7.0-7.3 does not encode a string body as UTF-8 by itself: both
+    # bodies are bytes.
+    $jsonType = 'application/json; charset=utf-8'
     if ($Authenticated) { $request.Headers['Authorization'] = "Bearer $script:token" }
     if ($Model) {
         $request.Method = 'Post'
-        $request.ContentType = 'application/json'
-        $request.Body = @{ model = $Model; messages = @(@{ role = 'user'; content = 'Réponds OK.' }) } | ConvertTo-Json -Depth 4
+        $request.ContentType = $jsonType
+        $request.Body = [Text.Encoding]::UTF8.GetBytes((@{ model = $Model; messages = @(@{ role = 'user'; content = 'Réponds OK.' }) } | ConvertTo-Json -Depth 4))
     }
     # The error record of a failed request keeps its headers, token included:
     # drop the new records and rethrow the message alone.
     $known = @($global:Error)
     if ($Rpc) {
         $request.Method = 'Post'
-        # PowerShell 7.0-7.3 does not encode a string body as UTF-8 by itself.
-        $request.ContentType = 'application/json; charset=utf-8'
+        $request.ContentType = $jsonType
         # The gateway refuses a client that does not accept both.
         $request.Headers['Accept'] = 'application/json, text/event-stream'
         $request.Body = [Text.Encoding]::UTF8.GetBytes(($Rpc | ConvertTo-Json -Depth 6))

@@ -271,6 +271,10 @@ resource "helm_release" "kagent" {
         apiEndpoint = "dns:///api.${local.substrate_namespace}.svc:443"
         routerUrl   = "https://atenet-router.${local.substrate_namespace}.svc:443"
       }
+      # Substrate opens the whole tool server to an agent that uses one of its
+      # tools: from a shell, it could call them all, pod logs included. Its other
+      # built-in tools stay inside its sandbox. No agent here needs a shell.
+      runtimeDefaults = { builtinTools = { disableBash = true } }
     }
     substrateWorkerPool = {
       create      = true

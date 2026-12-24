@@ -185,8 +185,10 @@ Describe 'Scripts' {
                 }
                 return [pscustomobject]@{ StatusCode = 200; Content = $json }
             }
-            $model = if ($Body) { ($Body | ConvertFrom-Json).model }
+            $text = if ($Body -is [byte[]]) { [Text.Encoding]::UTF8.GetString($Body) } else { $Body }
+            $model = if ($text) { ($text | ConvertFrom-Json).model }
             $fake.requests.Add([pscustomobject]@{ Uri = $uri; Authorization = $authorization; Model = $model; NoProxy = [bool]$NoProxy
+                    ContentType = "$ContentType"; Bytes = $Body -is [byte[]]; Text = $text
                     Silenced = @('Verbose', 'Debug' | Where-Object { $PesterBoundParameters.ContainsKey($_) -and -not $PesterBoundParameters[$_] }).Count -eq 2
                 })
             if ($fake.requestError) {
@@ -698,6 +700,15 @@ Describe 'Scripts' {
             $fake.calls | Should -Contain 'stop-process 4242'
             $fake.kubeconfig | Should -Not -Exist
             $env:KUBECONFIG | Should -Be 'own-kubeconfig'
+        }
+
+        It 'sends the chat bodies as UTF-8 bytes, which PowerShell 7.0-7.3 does not do for a string' {
+            & $testPlatform -SubscriptionId $subscription
+            $chat = @($fake.requests | Where-Object { $_.Model })
+            $chat | Should -HaveCount 2
+            $chat.Bytes | Should -Not -Contain $false
+            $chat.ContentType | Should -Be (@('application/json; charset=utf-8') * 2)
+            ($chat[0].Text | ConvertFrom-Json).messages[0].content | Should -Be 'Réponds OK.'
         }
 
         It 'returns 1 when /v1/models answers 200 without a token' {
