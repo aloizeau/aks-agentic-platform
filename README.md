@@ -228,7 +228,7 @@ With `public_exposure`, also check:
 
 4. **Public address.** `http://<subdomain>.<zone>/` answers 404 rather than timing out, and `https://<subdomain>.<zone>` opens LibreChat with a Let's Encrypt certificate.
 
-The issuer is Let's Encrypt **production**, which has rate limits: fix the cause of a failure before you try again. It issues at most 5 certificates per week for the same set of host names. Each destruction of the cluster loses the certificate, so each redeployment with `public_exposure` requests a new one. `stop.ps1` and `start.ps1` keep it.
+The issuer is Let's Encrypt **production**, which has rate limits: fix the cause of a failure before you try again. It also limits how many certificates the same set of host names may get per week: check the current figure on Let's Encrypt's rate-limit page before repeated redeployments. Each destruction of the cluster loses the certificate, so each redeployment with `public_exposure` requests a new one. `stop.ps1` and `start.ps1` keep it.
 
 ## Operate
 
@@ -246,9 +246,9 @@ To remove everything, start the platform if it is stopped, then destroy in the r
 
 If the cluster went first, the platform state would describe resources that Terraform can no longer reach. `destroy.ps1` therefore refuses to run while that state is not empty or cannot be read.
 
-`destroy-platform.ps1` leaves some objects in the cluster: the namespaces, the volume claim of Meilisearch, the certificate Secret `public-chat-tls`, the Let's Encrypt account key `letsencrypt-account-key` and the cert-manager CRDs. They are harmless and disappear with the cluster.
+`destroy-platform.ps1` leaves some objects in the cluster: the namespaces, the certificate Secret `public-chat-tls`, the Let's Encrypt account key `letsencrypt-account-key` and the cert-manager CRDs. They are harmless and disappear with the cluster.
 
-**If the cluster no longer exists** but the platform state is not empty, neither script can run. Only in that case, empty the platform state by hand, then run `destroy.ps1`:
+**If the cluster no longer exists** but the platform state is not empty, neither script can run. Only in that case, empty the platform state by hand, then run `destroy.ps1`. This procedure follows from how the scripts work; it has not been tried:
 
 ```powershell
 terraform -chdir=terraform/platform init "-backend-config=backend.hcl"
