@@ -48,7 +48,7 @@ Coût : deux `apply` à enchaîner et un ordre de destruction à respecter, tous
 
 ---
 
-### Tâche 1 : ajustements de la phase 1
+### Task 1: ajustements de la phase 1
 
 **Fichiers :**
 - Modifier : `terraform/locals.tf`, `terraform/outputs.tf`, `terraform/versions.tf`, `terraform/.terraform.lock.hcl`, `terraform/tests/root.tftest.hcl`
@@ -66,7 +66,7 @@ Coût : deux `apply` à enchaîner et un ordre de destruction à respecter, tous
 - [ ] **Étape 4 :** `terraform fmt -check -recursive`, `validate`, `test`, `tflint --recursive` ; Pester ; PSScriptAnalyzer. Tout vert.
 - [ ] **Étape 5 :** commit « Prépare la phase 1 pour la racine de la plateforme ».
 
-### Tâche 2 : squelette de la racine `terraform/platform` et CI des charts
+### Task 2: squelette de la racine `terraform/platform` et CI des charts
 
 **Fichiers :**
 - Créer : `terraform/platform/{versions,providers,variables,data,locals,outputs}.tf`, `terraform/platform/.terraform.lock.hcl`, `terraform/platform/.tflint.hcl`, `terraform/platform/tests/platform.tftest.hcl`
@@ -84,7 +84,7 @@ Coût : deux `apply` à enchaîner et un ordre de destruction à respecter, tous
 - [ ] **Étape 4 : CI.** Ajouter à `ci.yml` : `terraform fmt/validate/test/tflint` pour `terraform/platform` ; pour chaque dossier de `charts/`, `helm lint`, `helm unittest` (plugin helm-unittest épinglé) et `helm template | kubeconform -strict -ignore-missing-schemas` (kubeconform épinglé). Les étapes tolèrent l'absence de `charts/*/`.
 - [ ] **Étape 5 :** tout vert en local ; commit « Ajoute la racine Terraform de la plateforme ».
 
-### Tâche 3 : socle du cluster (Gateway API, cert-manager, External Secrets, agentgateway)
+### Task 3: socle du cluster (Gateway API, cert-manager, External Secrets, agentgateway)
 
 **Fichiers :**
 - Créer : `charts/gateway-api-crds/` (`Chart.yaml` version `1.7.0`, `templates/standard-install.yaml` = manifeste officiel `standard-install.yaml` de la version v1.7.0, non modifié, avec en tête un commentaire donnant l'URL d'origine)
@@ -104,7 +104,7 @@ Décisions :
 - [ ] **Étape 2 :** constater l'échec, implémenter, constater le succès. `helm lint charts/gateway-api-crds`.
 - [ ] **Étape 3 :** commit « Installe le socle du cluster ».
 
-### Tâche 4 : chart `gateway`, partie interne
+### Task 4: chart `gateway`, partie interne
 
 **Fichiers :**
 - Créer : `charts/gateway/{Chart.yaml,values.yaml,values.schema.json}`, `charts/gateway/templates/{parameters-internal,gateway-internal,route-models,policy-jwt,policy-ratelimit,policy-metrics,model-costs}.yaml`, `charts/gateway/tests/internal_test.yaml`
@@ -127,7 +127,7 @@ Décisions :
 - [ ] **Étape 3 :** `gateway.tf` : `helm_release.gateway` (chart local, `depends_on` agentgateway). Test racine : les valeurs passées au chart reprennent `gateway_api_audience` et l'identifiant client de l'identité `gateway`.
 - [ ] **Étape 4 :** commit « Ajoute la passerelle interne et ses politiques ».
 
-### Tâche 5 : chart `gateway`, partie publique
+### Task 5: chart `gateway`, partie publique
 
 **Fichiers :**
 - Créer : `charts/gateway/templates/{parameters-public,gateway-public,cluster-issuer}.yaml`, `charts/gateway/tests/public_test.yaml`
@@ -148,7 +148,7 @@ Décisions :
 - [ ] **Étape 2 :** constater l'échec, implémenter, constater le succès.
 - [ ] **Étape 3 :** test racine : `public.enabled` suit `public_hosts`. Commit « Ajoute la passerelle publique et le certificat ».
 
-### Tâche 6 : chart `models`
+### Task 6: chart `models`
 
 **Fichiers :**
 - Créer : `charts/models/{Chart.yaml,values.yaml,values.schema.json}`, `charts/models/templates/{foundry,local,scaleway,scaleway-secret}.yaml`, `charts/models/tests/models_test.yaml`
@@ -169,7 +169,7 @@ Décisions :
 - [ ] **Étape 3 :** `models.tf` (`depends_on` : `helm_release.gateway`, `helm_release.external_secrets`). Test racine : repli gpt-5.6 dans l'état distant → mêmes trois noms publiés, déploiements différents.
 - [ ] **Étape 4 :** commit « Publie les modèles derrière la passerelle ».
 
-### Tâche 7 : LibreChat
+### Task 7: LibreChat
 
 **Fichiers :**
 - Créer : `charts/librechat-support/{Chart.yaml,values.yaml,values.schema.json}`, `templates/{namespace-labels,serviceaccount,secretstore,externalsecret-env,externalsecret-mongodb,httproute}.yaml`, `tests/support_test.yaml`
@@ -192,7 +192,7 @@ Décisions :
 - [ ] **Étape 2 :** constater l'échec, implémenter, constater le succès.
 - [ ] **Étape 3 :** commit « Installe LibreChat derrière la passerelle ».
 
-### Tâche 8 : scripts de la plateforme
+### Task 8: scripts de la plateforme
 
 **Fichiers :**
 - Créer : `scripts/deploy-platform.ps1`, `scripts/destroy-platform.ps1`, `scripts/Test-Platform.ps1`
@@ -214,7 +214,7 @@ Décisions :
 - [ ] **Étape 2 :** constater l'échec, implémenter, constater le succès ; PSScriptAnalyzer sans défaut.
 - [ ] **Étape 3 :** commit « Ajoute les scripts de la plateforme ».
 
-### Tâche 9 : documentation
+### Task 9: documentation
 
 **Fichiers :**
 - Modifier : `README.md`, `SECURITY.md`, `charts/README.md`
