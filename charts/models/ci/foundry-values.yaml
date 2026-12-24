@@ -3,6 +3,6 @@ foundry:
   resourceName: aif-example
   projectName: proj-example
   models:
-    - { name: gpt-high-foundry, publishedName: "gpt-high (foundry)", deployment: gpt-high }
-    - { name: gpt-medium-foundry, publishedName: "gpt-medium (foundry)", deployment: gpt-medium }
-    - { name: gpt-light-foundry, publishedName: "gpt-light (foundry)", deployment: gpt-light }
+    - { name: gpt-high-foundry, publishedName: "gpt-high-foundry", deployment: gpt-high }
+    - { name: gpt-medium-foundry, publishedName: "gpt-medium-foundry", deployment: gpt-medium }
+    - { name: gpt-light-foundry, publishedName: "gpt-light-foundry", deployment: gpt-light }

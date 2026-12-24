@@ -21,7 +21,7 @@ locals {
   local_models = [
     for m in [var.local_model] : {
       name          = trim(replace(lower("${m.name}-local-gpu"), "/[^a-z0-9]+/", "-"), "-")
-      publishedName = format(var.model_label_format, m.name, "local GPU")
+      publishedName = format(var.model_label_format, m.name, "local-gpu")
       baseUrl       = m.base_url
       servedModel   = m.served_model
     } if m != null

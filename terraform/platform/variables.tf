@@ -27,14 +27,20 @@ variable "state_container" {
 # Models
 # -----------------------------------------------------------------------------
 variable "model_label_format" {
-  description = "Format of the model names users pick: the first %s is the alias, the second where the model runs. Use \"%s-%s\" if spaces or parentheses are refused."
+  description = "Format of the model names users pick: the first %s is the alias, the second where the model runs. The default gives plain identifiers, without spaces or parentheses: set it only for another pattern."
   type        = string
-  default     = "%s (%s)"
+  default     = "%s-%s"
   nullable    = false
 
   validation {
     condition     = length(regexall("%s", var.model_label_format)) == 2 && length(regexall("%", var.model_label_format)) == 2
     error_message = "model_label_format must contain %s exactly twice and no other % sign."
+  }
+
+  # "*" is a wildcard for the gateway, and the chart refuses the others.
+  validation {
+    condition     = !can(regex("[*\"\\\\[:cntrl:]]", var.model_label_format))
+    error_message = "model_label_format must not contain *, a double quote, a backslash or a control character."
   }
 }
 
@@ -54,6 +60,12 @@ variable "local_model" {
     )
     error_message = "local_model needs a non-empty name and served_model, and an http(s) base_url."
   }
+
+  # The name ends up in the published model name, a plain identifier.
+  validation {
+    condition     = var.local_model == null ? true : !can(regex("[[:space:][:cntrl:]()*\"\\\\]", var.local_model.name))
+    error_message = "local_model.name must not contain spaces, parentheses, *, a double quote, a backslash or a control character."
+  }
 }
 
 variable "scaleway_model" {
@@ -71,6 +83,12 @@ variable "scaleway_model" {
       can(regex("^https?://[^/]+", var.scaleway_model.base_url))
     )
     error_message = "scaleway_model needs a non-empty name and served_model, and an http(s) base_url."
+  }
+
+  # The name ends up in the published model name, a plain identifier.
+  validation {
+    condition     = var.scaleway_model == null ? true : !can(regex("[[:space:][:cntrl:]()*\"\\\\]", var.scaleway_model.name))
+    error_message = "scaleway_model.name must not contain spaces, parentheses, *, a double quote, a backslash or a control character."
   }
 }
 

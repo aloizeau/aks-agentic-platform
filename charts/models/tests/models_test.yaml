@@ -8,8 +8,8 @@ set:
     resourceName: aif-test
     projectName: proj-test
     models:
-      - { name: gpt-high-foundry, publishedName: "gpt-high (foundry)", deployment: gpt-6-sol-deployment }
-      - { name: gpt-medium-foundry, publishedName: "gpt-medium (foundry)", deployment: gpt-6.1-terra }
+      - { name: gpt-high-foundry, publishedName: "gpt-high-foundry", deployment: gpt-6-sol-deployment }
+      - { name: gpt-medium-foundry, publishedName: "gpt-medium-foundry", deployment: gpt-6.1-terra }
       - { name: gpt-light-foundry, publishedName: gpt-light-foundry, deployment: gpt-6-luna }
 tests:
   - it: publishes one model per Foundry deployment, on the models route, keyless
@@ -35,7 +35,7 @@ tests:
                 kind: HTTPRoute
                 name: models
             match:
-              model: gpt-high (foundry)
+              model: gpt-high-foundry
             provider: Azure
             azure:
               resourceName: aif-test
@@ -58,12 +58,12 @@ tests:
           value: gpt-medium-foundry
       - equal:
           path: spec.match.model
-          value: gpt-medium (foundry)
+          value: gpt-medium-foundry
       - equal:
           path: spec.policies.transformations[0].expression
           value: '"gpt-6.1-terra"'
 
-  - it: takes a published name without spaces or parentheses
+  - it: publishes the third model under its own name
     template: foundry.yaml
     documentIndex: 2
     asserts:
@@ -92,7 +92,7 @@ tests:
       local:
         enabled: true
         name: qwen-local-gpu
-        publishedName: qwen (local GPU)
+        publishedName: qwen-local-gpu
         baseUrl: http://workspace.kaito.svc.cluster.local/v1
         servedModel: qwen-instruct
     asserts:
@@ -111,7 +111,7 @@ tests:
                 kind: HTTPRoute
                 name: models
             match:
-              model: qwen (local GPU)
+              model: qwen-local-gpu
             provider: OpenAI
             baseURL: http://workspace.kaito.svc.cluster.local/v1
             policies:
@@ -125,7 +125,7 @@ tests:
       scaleway:
         enabled: true
         name: mistral-scaleway
-        publishedName: mistral (scaleway)
+        publishedName: mistral-scaleway
         baseUrl: https://api.scaleway.ai/v1
         servedModel: mistral-small
         keyVaultUrl: https://kv-test.vault.azure.net/
@@ -146,7 +146,7 @@ tests:
                 kind: HTTPRoute
                 name: models
             match:
-              model: mistral (scaleway)
+              model: mistral-scaleway
             provider: OpenAI
             baseURL: https://api.scaleway.ai/v1
             policies:
@@ -218,13 +218,13 @@ tests:
       local:
         enabled: true
         name: qwen-local-gpu
-        publishedName: qwen (local GPU)
+        publishedName: qwen-local-gpu
         baseUrl: http://workspace.kaito.svc.cluster.local/v1
         servedModel: qwen-instruct
       scaleway:
         enabled: true
         name: mistral-scaleway
-        publishedName: mistral (scaleway)
+        publishedName: mistral-scaleway
         baseUrl: https://api.scaleway.ai/v1
         servedModel: mistral-small
         keyVaultUrl: https://kv-test.vault.azure.net/
@@ -268,17 +268,32 @@ tests:
       - failedTemplate:
           errorPattern: "additional properties 'apiKey' not allowed"
 
-  - it: refuses Scaleway without the vault and the tenant
+  - it: refuses Scaleway without the vault
     template: scaleway.yaml
     set:
       scaleway:
         enabled: true
         name: mistral-scaleway
-        publishedName: mistral (scaleway)
+        publishedName: mistral-scaleway
         baseUrl: https://api.scaleway.ai/v1
         servedModel: mistral-small
         keyVaultUrl: ""
-        tenantId: ""
+        tenantId: aaaaaaaa-0000-0000-0000-000000000001
     asserts:
       - failedTemplate:
           errorPattern: "at '/scaleway/keyVaultUrl'"
+
+  - it: refuses Scaleway without the tenant
+    template: scaleway.yaml
+    set:
+      scaleway:
+        enabled: true
+        name: mistral-scaleway
+        publishedName: mistral-scaleway
+        baseUrl: https://api.scaleway.ai/v1
+        servedModel: mistral-small
+        keyVaultUrl: https://kv-test.vault.azure.net/
+        tenantId: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/scaleway/tenantId'"

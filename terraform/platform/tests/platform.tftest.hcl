@@ -93,7 +93,7 @@ run "defaults" {
   }
   assert {
     condition = (
-      var.model_label_format == "%s (%s)" &&
+      var.model_label_format == "%s-%s" &&
       var.token_limit_per_user_per_hour == 200000 &&
       var.request_limit_per_user_per_minute == 60 &&
       var.metrics_user_label == true
@@ -102,14 +102,72 @@ run "defaults" {
   }
 }
 
-run "fallback_label_format_and_extra_models" {
+run "custom_label_format_and_extra_models" {
   command = plan
 
   variables {
-    model_label_format = "%s-%s"
+    model_label_format = "%s (%s)"
     local_model        = { name = "qwen-local", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
-    scaleway_model     = { name = "mistral-scaleway", base_url = "https://api.scaleway.ai/v1", served_model = "mistral" }
+    scaleway_model     = { name = "mistral", base_url = "https://api.scaleway.ai/v1", served_model = "mistral" }
   }
+
+  assert {
+    condition = jsonencode(output.published_models) == jsonencode([
+      "gpt-high (foundry)", "gpt-medium (foundry)", "gpt-light (foundry)", "qwen-local (local-gpu)", "mistral (scaleway)",
+    ])
+    error_message = "Another format must shape every published name."
+  }
+}
+
+run "label_format_refuses_a_wildcard" {
+  command = plan
+
+  variables {
+    model_label_format = "%s-%s*"
+  }
+
+  expect_failures = [var.model_label_format]
+}
+
+run "label_format_refuses_a_double_quote" {
+  command = plan
+
+  variables {
+    model_label_format = "%s \"%s\""
+  }
+
+  expect_failures = [var.model_label_format]
+}
+
+run "label_format_refuses_a_backslash" {
+  command = plan
+
+  variables {
+    model_label_format = "%s\\%s"
+  }
+
+  expect_failures = [var.model_label_format]
+}
+
+run "label_format_refuses_a_control_character" {
+  command = plan
+
+  variables {
+    model_label_format = "%s\t%s"
+  }
+
+  expect_failures = [var.model_label_format]
+}
+
+run "extra_model_names_are_plain_identifiers" {
+  command = plan
+
+  variables {
+    local_model    = { name = "Qwen 3.5", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
+    scaleway_model = { name = "mistral(eu)", base_url = "https://api.scaleway.ai/v1", served_model = "mistral" }
+  }
+
+  expect_failures = [var.local_model, var.scaleway_model]
 }
 
 run "label_format_needs_two_placeholders" {
@@ -444,9 +502,9 @@ run "models_defaults" {
         resourceName = "aif-agtevt"
         projectName  = "proj-agtevt"
         models = [
-          { name = "gpt-high-foundry", publishedName = "gpt-high (foundry)", deployment = "gpt-high" },
-          { name = "gpt-medium-foundry", publishedName = "gpt-medium (foundry)", deployment = "gpt-medium" },
-          { name = "gpt-light-foundry", publishedName = "gpt-light (foundry)", deployment = "gpt-light" },
+          { name = "gpt-high-foundry", publishedName = "gpt-high-foundry", deployment = "gpt-high" },
+          { name = "gpt-medium-foundry", publishedName = "gpt-medium-foundry", deployment = "gpt-medium" },
+          { name = "gpt-light-foundry", publishedName = "gpt-light-foundry", deployment = "gpt-light" },
         ]
       }
       local    = { enabled = false }
@@ -455,7 +513,7 @@ run "models_defaults" {
     error_message = "By default the chart gets the three Foundry models and nothing else."
   }
   assert {
-    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high (foundry)", "gpt-medium (foundry)", "gpt-light (foundry)"])
+    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry"])
     error_message = "published_models must list the Foundry aliases, from high to light."
   }
 }
@@ -493,7 +551,7 @@ run "published_names_survive_the_model_fallback" {
   }
 
   assert {
-    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high (foundry)", "gpt-medium (foundry)", "gpt-light (foundry)"])
+    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry"])
     error_message = "The published names must not depend on the models behind the aliases."
   }
   assert {
@@ -504,26 +562,25 @@ run "published_names_survive_the_model_fallback" {
   }
 }
 
-run "extra_models_and_fallback_names" {
+run "extra_models" {
   command = plan
 
   variables {
-    model_label_format = "%s-%s"
-    local_model        = { name = "Qwen 3.5", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
-    scaleway_model     = { name = "mistral", base_url = "https://api.scaleway.ai/v1", served_model = "mistral-small" }
+    local_model    = { name = "Qwen3.5", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
+    scaleway_model = { name = "mistral", base_url = "https://api.scaleway.ai/v1", served_model = "mistral-small" }
   }
 
   assert {
     condition = jsonencode(output.published_models) == jsonencode([
-      "gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry", "Qwen 3.5-local GPU", "mistral-scaleway",
+      "gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry", "Qwen3.5-local-gpu", "mistral-scaleway",
     ])
     error_message = "published_models must list Foundry, then the local model, then Scaleway."
   }
   assert {
     condition = jsonencode(yamldecode(helm_release.models.values[0]).local) == jsonencode({
       enabled       = true
-      name          = "qwen-3-5-local-gpu"
-      publishedName = "Qwen 3.5-local GPU"
+      name          = "qwen3-5-local-gpu"
+      publishedName = "Qwen3.5-local-gpu"
       baseUrl       = "http://workspace.kaito.svc.cluster.local/v1"
       servedModel   = "qwen"
     })
@@ -576,7 +633,7 @@ run "other_aliases_follow_in_order" {
   }
 
   assert {
-    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high (foundry)", "gpt-light (foundry)", "audio (foundry)", "embed (foundry)"])
+    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high-foundry", "gpt-light-foundry", "audio-foundry", "embed-foundry"])
     error_message = "The three known aliases come first, then the others sorted."
   }
 }
@@ -703,7 +760,7 @@ run "librechat_yaml" {
             default = output.published_models
           }
           titleConvo        = true
-          titleModel        = "gpt-light (foundry)"
+          titleModel        = "gpt-light-foundry"
           modelDisplayLabel = "Passerelle"
         }]
       }
@@ -754,7 +811,7 @@ run "librechat_title_model_without_gpt_light" {
   }
 
   assert {
-    condition     = yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).endpoints.custom[0].titleModel == "gpt-high (foundry)"
+    condition     = yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).endpoints.custom[0].titleModel == "gpt-high-foundry"
     error_message = "Without gpt-light, titles must come from the first published model."
   }
 }

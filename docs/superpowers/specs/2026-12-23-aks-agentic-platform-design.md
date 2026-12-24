@@ -145,15 +145,15 @@ Ordre des releases Helm, chacune épinglée :
 
 | Nom vu dans LibreChat | Modèle | Déploiement |
 |---|---|---|
-| `gpt-high (foundry)` | `gpt-6-sol` | GlobalStandard |
-| `gpt-medium (foundry)` | `gpt-6.1-terra` | DataZoneStandard si disponible |
-| `gpt-light (foundry)` | `gpt-6-luna` | DataZoneStandard si disponible |
-| `Phi-4-mini (local GPU)` | `phi-4-mini-instruct` (vLLM, KAITO) | nœud `Standard_NV36ads_A10_v5` |
-| `<modèle> (scaleway)` | à choisir, désactivé par défaut | API Scaleway, Paris |
+| `gpt-high-foundry` | `gpt-6-sol` | GlobalStandard |
+| `gpt-medium-foundry` | `gpt-6.1-terra` | DataZoneStandard si disponible |
+| `gpt-light-foundry` | `gpt-6-luna` | DataZoneStandard si disponible |
+| `Phi-4-mini-local-gpu` | `phi-4-mini-instruct` (vLLM, KAITO) | nœud `Standard_NV36ads_A10_v5` |
+| `<modèle>-scaleway` | à choisir, désactivé par défaut | API Scaleway, Paris |
 
 - Les alias découplent LibreChat de la version : changer de modèle, c'est changer une ligne de variable.
 - Repli si le quota GPT-6 manque : `gpt-5.6-sol` / `-terra` / `-luna`, par la même variable.
-- Si la gateway refuse un nom avec espace et parenthèses, les identifiants deviennent `gpt-high-foundry`, etc.
+- Choix du propriétaire : des identifiants simples, sans espace ni parenthèse.
 - LibreChat : un seul endpoint personnalisé vers `/v1` de la gateway, liste des modèles lue sur `/v1/models`, jeton Entra de l'utilisateur transmis.
 - `gpt-6-sol` est préféré à `gpt-6.2-sol`, plus récent, parce que ce dernier n'accepte les appels d'outils que par l'API Responses.
 - Les agents kagent utilisent `gpt-medium`.
