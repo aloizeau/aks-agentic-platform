@@ -1,0 +1,275 @@
+suite: Jobs and their rights
+release:
+  name: kagent-bootstrap
+  namespace: kagent
+values:
+  - ./values/base.yaml
+tests:
+  - it: names the Jobs after the chart version, so that a new version runs them again
+    chart:
+      version: 9.8.7
+    asserts:
+      - equal:
+          path: metadata
+          value: { name: substrate-pki-9.8.7, namespace: ate-system }
+        template: job-substrate-pki.yaml
+      - equal:
+          path: metadata
+          value: { name: db-prep-9.8.7, namespace: kagent }
+        template: job-db-prep.yaml
+
+  - it: hardens both pods
+    templates:
+      - job-substrate-pki.yaml
+      - job-db-prep.yaml
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.securityContext.seccompProfile.type
+          value: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      - equal:
+          path: spec.template.spec.restartPolicy
+          value: Never
+
+  - it: runs pki.sh with the pinned binary and the only mounted API token
+    template: job-substrate-pki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: substrate-pki
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [/bin/sh, /scripts/pki.sh]
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/alpine/k8s:1\.37\.4@sha256:[0-9a-f]{64}$
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECTL_ATE_URL
+            value: https://github.com/kagent-dev/substrate/releases/download/v1.1.0/kubectl-ate-linux-amd64
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBECTL_ATE_SHA256
+            value: f5b976de5fd81b217776a983a2481fdb3f1de3be1b049e0f8d6c8af4bb40b98b
+
+  - it: fetches the token in an init container, into memory
+    template: job-db-prep.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: db-prep
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.metadata.labels["azure.workload.identity/use"]
+          value: "true"
+      - equal:
+          path: spec.template.spec.initContainers[0].command
+          value: [/bin/sh, /scripts/token.sh]
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext
+          value: *hardened
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: token
+            emptyDir:
+              medium: Memory
+              sizeLimit: 1Mi
+
+  - it: runs db-prep.sh as the administrator, passwords from the Secret
+    template: job-db-prep.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [/bin/sh, /scripts/db-prep.sh]
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/library/postgres:17\.[0-9]+-alpine[0-9.]+@sha256:[0-9a-f]{64}$
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: db-prep-passwords
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - { name: TOKEN_DIR, value: /token }
+            - { name: SQL_DIR, value: /scripts }
+            - { name: PGHOST, value: pg-test.postgres.database.azure.com }
+            - { name: PGPORT, value: "5432" }
+            - { name: PGUSER, value: id-test-db-prep }
+            - { name: PGDATABASE, value: kagent }
+            - { name: PGSSLMODE, value: require }
+            - { name: PGCONNECT_TIMEOUT, value: "15" }
+
+  - it: ships the scripts, each to the namespace of its Job
+    template: scripts.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata
+          value: { name: substrate-pki-scripts, namespace: ate-system }
+        documentIndex: 0
+      - matchRegex:
+          path: data["pki.sh"]
+          pattern: make-ca-pool
+        documentIndex: 0
+      - equal:
+          path: metadata
+          value: { name: db-prep-scripts, namespace: kagent }
+        documentIndex: 1
+      - matchRegex:
+          path: data["token.sh"]
+          pattern: client_assertion
+        documentIndex: 1
+      - matchRegex:
+          path: data["db-prep.sh"]
+          pattern: single-transaction
+        documentIndex: 1
+      - matchRegex:
+          path: data["kagent-setup.sql"]
+          pattern: kagent\.setup_schema
+        documentIndex: 1
+      - matchRegex:
+          path: data["substrate-setup.sql"]
+          pattern: agent_substrate\.setup_schema
+        documentIndex: 1
+
+  # RBAC cannot restrict create by name: the API server does not know it yet.
+  - it: lets the certificate Job read and create the listed objects only
+    template: rbac-substrate-pki.yaml
+    asserts:
+      - hasDocuments:
+          count: 6
+      - equal:
+          path: metadata.namespace
+          value: ate-system
+        documentIndex: 0
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [secrets]
+              verbs: [create]
+            - apiGroups: [""]
+              resources: [secrets]
+              resourceNames: [actor-id-jwt-pool, actor-id-ca-pool, egress-mitm-ca-pool, actor-id-ca-certs]
+              verbs: [get]
+        documentIndex: 0
+      - equal:
+          path: metadata.namespace
+          value: podcertificate-controller-system
+        documentIndex: 2
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [secrets]
+              verbs: [create]
+            - apiGroups: [""]
+              resources: [secrets]
+              resourceNames: [service-dns-ca-pool, pod-identity-ca-pool, postgres-ca-pool]
+              verbs: [get]
+        documentIndex: 2
+      - equal:
+          path: metadata.namespace
+          value: agentgateway-system
+        documentIndex: 4
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: [configmaps]
+              verbs: [create]
+            - apiGroups: [""]
+              resources: [configmaps]
+              resourceNames: [substrate-service-dns-ca]
+              verbs: [get]
+        documentIndex: 4
+
+  - it: binds each Role to the ServiceAccount of the Job
+    template: rbac-substrate-pki.yaml
+    asserts:
+      - equal:
+          path: metadata
+          value: { name: substrate-pki, namespace: ate-system }
+        documentIndex: 1
+      - equal:
+          path: roleRef
+          value: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: substrate-pki }
+        documentIndex: 1
+      - equal:
+          path: subjects
+          value:
+            - { kind: ServiceAccount, name: substrate-pki, namespace: ate-system }
+        documentIndex: 1
+      - equal:
+          path: metadata
+          value: { name: substrate-pki, namespace: podcertificate-controller-system }
+        documentIndex: 3
+      - equal:
+          path: roleRef
+          value: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: substrate-pki }
+        documentIndex: 3
+      - equal:
+          path: subjects
+          value:
+            - { kind: ServiceAccount, name: substrate-pki, namespace: ate-system }
+        documentIndex: 3
+      - equal:
+          path: metadata
+          value: { name: substrate-pki, namespace: agentgateway-system }
+        documentIndex: 5
+      - equal:
+          path: roleRef
+          value: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: substrate-pki }
+        documentIndex: 5
+      - equal:
+          path: subjects
+          value:
+            - { kind: ServiceAccount, name: substrate-pki, namespace: ate-system }
+        documentIndex: 5
+
+  - it: refuses an empty server name or checksum
+    template: job-db-prep.yaml
+    set:
+      postgres.host: ""
+      kubectlAte.sha256: ""
+      images.tools.digest: ""
+      images.postgres.digest: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/postgres/host'"
+      - failedTemplate:
+          errorPattern: "at '/kubectlAte/sha256'"
+      - failedTemplate:
+          errorPattern: "at '/images/tools/digest'"
+      - failedTemplate:
+          errorPattern: "at '/images/postgres/digest'"
+
+  - it: refuses an unknown value
+    template: job-db-prep.yaml
+    set:
+      postgres.password: x
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'password' not allowed"

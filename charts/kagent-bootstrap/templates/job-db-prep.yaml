@@ -1,0 +1,86 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # The version: the template of a Job cannot change, a new version needs a new Job.
+  name: db-prep-{{ .Chart.Version }}
+  namespace: kagent
+spec:
+  backoffLimit: 4
+  # Less than the timeout of the Helm release, 600 s.
+  activeDeadlineSeconds: 540
+  template:
+    metadata:
+      labels:
+        # The webhook then mounts the federated token and sets AZURE_*.
+        azure.workload.identity/use: "true"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: db-prep
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The user of the postgres image. Both containers: only the owner of the
+        # access token can read it.
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: token
+          image: {{ include "kagent-bootstrap.image" .Values.images.tools }}
+          command: [/bin/sh, /scripts/token.sh]
+          env:
+            - name: TOKEN_DIR
+              value: /token
+          resources: &resources
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            {{- include "kagent-bootstrap.containerSecurityContext" . | nindent 12 }}
+          volumeMounts: &mounts
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: token
+              mountPath: /token
+      containers:
+        - name: db-prep
+          image: {{ include "kagent-bootstrap.image" .Values.images.postgres }}
+          command: [/bin/sh, /scripts/db-prep.sh]
+          # The pod waits until External Secrets has created this Secret.
+          envFrom:
+            - secretRef:
+                name: db-prep-passwords
+          env:
+            - name: TOKEN_DIR
+              value: /token
+            - name: SQL_DIR
+              value: /scripts
+            - name: PGHOST
+              value: {{ .Values.postgres.host | quote }}
+            - name: PGPORT
+              value: "5432"
+            - name: PGUSER
+              value: {{ .Values.postgres.adminUser | quote }}
+            - name: PGDATABASE
+              value: kagent
+            - name: PGSSLMODE
+              value: require
+            - name: PGCONNECT_TIMEOUT
+              value: "15"
+          resources: *resources
+          securityContext:
+            {{- include "kagent-bootstrap.containerSecurityContext" . | nindent 12 }}
+          volumeMounts: *mounts
+      volumes:
+        - name: scripts
+          configMap:
+            name: db-prep-scripts
+        - name: token
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi

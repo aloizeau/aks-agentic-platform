@@ -7,18 +7,33 @@ The manifests that `terraform/platform` installs. Terraform sets the values; the
 | `gateway-api-crds` | Gateway API 1.7.0 CRDs, standard channel: the upstream `standard-install.yaml`, unmodified |
 | `gateway` | Internal agentgateway: the `ai-gateway` Gateway, the route that serves the models, Entra ID authentication, per-user limits, user label on metrics, model prices. With `public.enabled`: the `public-gateway` Gateway on the static public IP and the `letsencrypt` ClusterIssuer |
 | `models` | The models the `models` route of `gateway` serves, one `AgentgatewayModel` each: the Foundry deployments (keyless), optionally a self-hosted model and a Scaleway model whose API key External Secrets reads from Key Vault |
+| `kagent-bootstrap` | What the kagent CLI does outside Helm: a Job that creates the certificate authorities and signing key of Agent Substrate, a Job that creates the PostgreSQL roles, and the ExternalSecrets that build the connection strings and the RustFS credentials. It installs into `kagent`, `ate-system`, `podcertificate-controller-system` and `agentgateway-system`, which must exist |
 | `librechat-support` | What the official LibreChat chart needs next to it: the ServiceAccount and SecretStore that read Key Vault, the three ExternalSecrets that fill its Secrets (application, Meilisearch, MongoDB) and, with `chatHost`, the route on `public-gateway` |
 
 ## Change a chart
 
 Bump `version` in its `Chart.yaml` and in the matching `helm_release` of `terraform/platform`. Terraform compares the version and the values, not the templates: without the bump, it does not see the change.
 
+### `kagent-bootstrap`
+
+The new version also runs both Jobs again. The certificate Job creates only what is missing: it never replaces an authority, and nothing renews the authorities, which expire after 365 days. The SQL Job sets the passwords again from Key Vault.
+
+The two SQL files are unmodified copies: do not edit them.
+
+| File | Source | SHA-256 |
+|---|---|---|
+| `files/kagent-setup.sql` | [kagent v1.1.1](https://github.com/kagent-dev/kagent/blob/v1.1.1/go/core/pkg/postgressetup/setup.sql), `go/core/pkg/postgressetup/setup.sql` | `ed02e38bd6ae05c6ac9b374610d3728bdb9c8749e238e358b92a146cd1184f59` |
+| `files/substrate-setup.sql` | [Agent Substrate v1.1.0](https://github.com/kagent-dev/substrate/blob/v1.1.0/pkg/postgressetup/setup.sql), `pkg/postgressetup/setup.sql` | `609aa9900dcee152a9e8cc75b9fd6ec57f37e70ed9dfd73c820cf2e2bf310a09` |
+
+For a new Substrate version, change `kubectlAte` in `values.yaml` too: the checksum is in `kubectl-ate-linux-amd64.sha256`, next to the binary in the release.
+
 ## Tests
 
 The `charts` job of [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs, for each chart:
 
 1. `helm lint` and `helm unittest` (helm-unittest plugin, tests in `tests/`);
-2. `helm template` piped to kubeconform, with the default values, then with each `ci/*.yaml` of the chart, which turns optional parts on.
+2. `helm template` piped to kubeconform, with the default values, then with each `ci/*.yaml` of the chart, which turns optional parts on;
+3. every `tests/*_test.sh`, which runs the scripts of a chart with fake commands.
 
 To run `helm lint` and `helm unittest` locally:
 

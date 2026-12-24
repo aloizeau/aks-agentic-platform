@@ -1,0 +1,43 @@
+# terraform/platform/kagent.tf sets every value down to postgres. Those
+# placeholders only let "helm lint" and "helm template" run on the chart alone.
+# The versions and checksums below are the real ones.
+
+keyVaultUrl: https://placeholder.vault.azure.net/
+tenantId: 00000000-0000-0000-0000-000000000000
+
+# Client IDs of the managed identities of phase 1.
+clientIds:
+  # kagent/keyvault-reader
+  kagent: 00000000-0000-0000-0000-000000000000
+  # ate-system/keyvault-reader
+  substrate: 00000000-0000-0000-0000-000000000000
+  # kagent/db-prep, the administrator of PostgreSQL
+  dbPrep: 00000000-0000-0000-0000-000000000000
+
+# OIDC issuer of the cluster, exactly as in the "iss" of its tokens.
+clusterIssuer: https://placeholder.example.org/
+
+postgres:
+  host: placeholder.postgres.database.azure.com
+  # Name of the db-prep identity: its PostgreSQL login.
+  adminUser: placeholder
+
+# The only tool that writes the pools in the format of Substrate, published as a
+# release asset, in no image. Version of the substrate charts; the checksum is
+# the one of kubectl-ate-linux-amd64.sha256 in the release.
+kubectlAte:
+  version: 1.1.0
+  sha256: f5b976de5fd81b217776a983a2481fdb3f1de3be1b049e0f8d6c8af4bb40b98b
+
+# Digests of the multi-architecture indexes on registry-1.docker.io.
+images:
+  # A shell, kubectl (the minor version of the cluster), curl, jq and sha256sum.
+  tools:
+    repository: docker.io/alpine/k8s
+    tag: 1.37.4
+    digest: sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+  # psql.
+  postgres:
+    repository: docker.io/library/postgres
+    tag: 17.9-alpine3.23
+    digest: sha256:c7526c0f6c3f30260a563d7bcf8ad778effac59a44f8ffa86678c35418338609

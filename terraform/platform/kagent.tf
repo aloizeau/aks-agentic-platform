@@ -74,3 +74,47 @@ resource "helm_release" "substrate_crds" {
     kubernetes_namespace_v1.podcert,
   ]
 }
+
+# What the kagent CLI does outside Helm: certificate authorities, PostgreSQL
+# roles, connection Secrets. Everything of kagent and Substrate comes after it.
+resource "helm_release" "kagent_bootstrap" {
+  count = var.kagent_enabled ? 1 : 0
+
+  name      = "kagent-bootstrap"
+  namespace = local.kagent_namespace
+  chart     = "${path.module}/../../charts/kagent-bootstrap"
+  version   = "0.1.0"
+
+  values = [yamlencode({
+    keyVaultUrl = local.azure.key_vault_uri
+    tenantId    = local.azure.tenant_id
+    clientIds = {
+      kagent    = local.azure.workload_identities["kagent"].client_id
+      substrate = local.azure.workload_identities["substrate"].client_id
+      dbPrep    = local.azure.workload_identities["db-prep"].client_id
+    }
+    clusterIssuer = data.azurerm_kubernetes_cluster.this.oidc_issuer_url
+    postgres = {
+      host = local.azure.postgres_fqdn
+      # The administrator of the server is this identity, under its name.
+      adminUser = local.azure.workload_identities["db-prep"].name
+    }
+  })]
+
+  # The next releases need what the two Jobs create. If one fails, atomic removes
+  # it with its logs: read them while Terraform waits (kubectl logs -n ate-system
+  # or -n kagent, Jobs substrate-pki-* and db-prep-*).
+  wait          = true
+  wait_for_jobs = true
+  atomic        = true
+  timeout       = 600
+
+  depends_on = [
+    helm_release.external_secrets,
+    helm_release.kagent_crds,
+    helm_release.substrate_crds,
+    kubernetes_namespace_v1.kagent,
+    kubernetes_namespace_v1.substrate,
+    kubernetes_namespace_v1.podcert,
+  ]
+}

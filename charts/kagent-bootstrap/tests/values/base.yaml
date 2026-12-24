@@ -1,0 +1,10 @@
+keyVaultUrl: https://kv-test.vault.azure.net/
+tenantId: aaaaaaaa-0000-0000-0000-000000000001
+clientIds:
+  kagent: bbbbbbbb-0000-0000-0000-000000000001
+  substrate: bbbbbbbb-0000-0000-0000-000000000002
+  dbPrep: bbbbbbbb-0000-0000-0000-000000000003
+clusterIssuer: https://oidc.example.org/tenant/cluster/
+postgres:
+  host: pg-test.postgres.database.azure.com
+  adminUser: id-test-db-prep

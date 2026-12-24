@@ -92,6 +92,13 @@ jobs:
                 -skip CustomResourceDefinition
             done
           done
+      - name: Chart script tests
+        run: |
+          shopt -s nullglob
+          for tests in charts/*/tests/*_test.sh; do
+            echo "== $tests"
+            bash "$tests"
+          done
 
   powershell:
     runs-on: ubuntu-latest

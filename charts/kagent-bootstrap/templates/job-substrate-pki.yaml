@@ -1,0 +1,58 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # The version: the template of a Job cannot change, a new version needs a new Job.
+  name: substrate-pki-{{ .Chart.Version }}
+  namespace: ate-system
+spec:
+  backoffLimit: 4
+  # Less than the timeout of the Helm release, 600 s.
+  activeDeadlineSeconds: 540
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: substrate-pki
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pki
+          image: {{ include "kagent-bootstrap.image" .Values.images.tools }}
+          command: [/bin/sh, /scripts/pki.sh]
+          env:
+            - name: WORK_DIR
+              value: /work
+            # kubectl caches what it discovers there.
+            - name: HOME
+              value: /work
+            - name: KUBECTL_ATE_URL
+              value: https://github.com/kagent-dev/substrate/releases/download/v{{ .Values.kubectlAte.version }}/kubectl-ate-linux-amd64
+            - name: KUBECTL_ATE_SHA256
+              value: {{ .Values.kubectlAte.sha256 | quote }}
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            {{- include "kagent-bootstrap.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: work
+              mountPath: /work
+      volumes:
+        - name: scripts
+          configMap:
+            name: substrate-pki-scripts
+        # The binary weighs 134 MB.
+        - name: work
+          emptyDir:
+            sizeLimit: 512Mi

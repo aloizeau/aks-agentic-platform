@@ -1,0 +1,6 @@
+# Fake values, as Terraform sets them.
+keyVaultUrl: https://kv-example.vault.azure.net/
+clusterIssuer: https://oidc.example.org/tenant/cluster/
+postgres:
+  host: pg-example.postgres.database.azure.com
+  adminUser: id-example-db-prep

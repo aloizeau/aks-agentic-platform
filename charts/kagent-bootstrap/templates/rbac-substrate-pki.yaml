@@ -1,0 +1,35 @@
+{{- /* RBAC cannot restrict "create" by name: hence a separate rule. */ -}}
+{{- range $i, $role := list
+  (dict "namespace" "ate-system" "resource" "secrets" "names" "actor-id-jwt-pool, actor-id-ca-pool, egress-mitm-ca-pool, actor-id-ca-certs")
+  (dict "namespace" "podcertificate-controller-system" "resource" "secrets" "names" "service-dns-ca-pool, pod-identity-ca-pool, postgres-ca-pool")
+  (dict "namespace" "agentgateway-system" "resource" "configmaps" "names" "substrate-service-dns-ca")
+}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: substrate-pki
+  namespace: {{ $role.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [{{ $role.resource }}]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [{{ $role.resource }}]
+    resourceNames: [{{ $role.names }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: substrate-pki
+  namespace: {{ $role.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: substrate-pki
+subjects:
+  - kind: ServiceAccount
+    name: substrate-pki
+    namespace: ate-system
+{{- end }}

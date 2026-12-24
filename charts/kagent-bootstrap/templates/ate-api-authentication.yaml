@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  # Mounted by the Substrate API: whose tokens it accepts.
+  name: ate-api-authentication
+  namespace: ate-system
+data:
+  authentication.yaml: |
+    jwtProviders:
+      - name: kubernetes
+        issuer: {{ .Values.clusterIssuer | quote }}
+        audiences: ["api.ate-system.svc"]

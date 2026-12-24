@@ -1,0 +1,256 @@
+suite: Identities and Key Vault access
+release:
+  name: kagent-bootstrap
+  namespace: kagent
+values:
+  - ./values/base.yaml
+tests:
+  - it: names the ServiceAccounts as phase 1 expects, each with its client ID
+    template: serviceaccounts.yaml
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: metadata
+          value:
+            name: keyvault-reader
+            namespace: kagent
+            annotations:
+              azure.workload.identity/client-id: bbbbbbbb-0000-0000-0000-000000000001
+        documentIndex: 0
+      - equal:
+          path: metadata
+          value:
+            name: keyvault-reader
+            namespace: ate-system
+            annotations:
+              azure.workload.identity/client-id: bbbbbbbb-0000-0000-0000-000000000002
+        documentIndex: 1
+      - equal:
+          path: metadata
+          value:
+            name: db-prep
+            namespace: kagent
+            annotations:
+              azure.workload.identity/client-id: bbbbbbbb-0000-0000-0000-000000000003
+        documentIndex: 2
+      - equal:
+          path: metadata
+          value:
+            name: substrate-pki
+            namespace: ate-system
+        documentIndex: 3
+
+  - it: reads Key Vault with those ServiceAccounts, tenant on the store
+    template: secretstores.yaml
+    asserts:
+      - hasDocuments:
+          count: 3
+      - isKind:
+          of: SecretStore
+      - isAPIVersion:
+          of: external-secrets.io/v1
+      - equal:
+          path: metadata
+          value: { name: keyvault, namespace: kagent }
+        documentIndex: 0
+      - equal:
+          path: metadata
+          value: { name: keyvault, namespace: ate-system }
+        documentIndex: 1
+      - equal:
+          path: metadata
+          value: { name: keyvault-db-prep, namespace: kagent }
+        documentIndex: 2
+      - equal:
+          path: spec
+          value:
+            provider:
+              azurekv:
+                authType: WorkloadIdentity
+                vaultUrl: https://kv-test.vault.azure.net/
+                tenantId: aaaaaaaa-0000-0000-0000-000000000001
+                serviceAccountRef:
+                  name: keyvault-reader
+        documentIndex: 0
+      - equal:
+          path: spec
+          value:
+            provider:
+              azurekv:
+                authType: WorkloadIdentity
+                vaultUrl: https://kv-test.vault.azure.net/
+                tenantId: aaaaaaaa-0000-0000-0000-000000000001
+                serviceAccountRef:
+                  name: keyvault-reader
+        documentIndex: 1
+      - equal:
+          path: spec
+          value:
+            provider:
+              azurekv:
+                authType: WorkloadIdentity
+                vaultUrl: https://kv-test.vault.azure.net/
+                tenantId: aaaaaaaa-0000-0000-0000-000000000001
+                serviceAccountRef:
+                  name: db-prep
+        documentIndex: 2
+
+  # No role in the strings: the applications run SET ROLE themselves.
+  - it: builds the connection strings of kagent
+    template: externalsecrets-kagent.yaml
+    asserts:
+      - hasDocuments:
+          count: 3
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: metadata
+          value: { name: kagent-postgres-owner, namespace: kagent }
+        documentIndex: 0
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef: { kind: SecretStore, name: keyvault }
+            target:
+              name: kagent-postgres-owner
+              creationPolicy: Owner
+              template:
+                engineVersion: v2
+                data:
+                  ownerConnectionString: "postgres://kagent_owner_user:{{ .password }}@pg-test.postgres.database.azure.com:5432/kagent?sslmode=require"
+            data:
+              - secretKey: password
+                remoteRef: { key: pg-kagent-owner }
+        documentIndex: 0
+      - equal:
+          path: metadata
+          value: { name: kagent-postgres-readwrite, namespace: kagent }
+        documentIndex: 1
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef: { kind: SecretStore, name: keyvault }
+            target:
+              name: kagent-postgres-readwrite
+              creationPolicy: Owner
+              template:
+                engineVersion: v2
+                data:
+                  readWriteConnectionString: "postgres://kagent_readwrite_user:{{ .password }}@pg-test.postgres.database.azure.com:5432/kagent?sslmode=require"
+            data:
+              - secretKey: password
+                remoteRef: { key: pg-kagent-readwrite }
+        documentIndex: 1
+
+  - it: gives the SQL Job the four passwords, read with its own identity
+    template: externalsecrets-kagent.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: metadata
+          value: { name: db-prep-passwords, namespace: kagent }
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef: { kind: SecretStore, name: keyvault-db-prep }
+            target:
+              name: db-prep-passwords
+              creationPolicy: Owner
+            data:
+              - secretKey: KAGENT_OWNER_PASSWORD
+                remoteRef: { key: pg-kagent-owner }
+              - secretKey: KAGENT_READWRITE_PASSWORD
+                remoteRef: { key: pg-kagent-readwrite }
+              - secretKey: SUBSTRATE_OWNER_PASSWORD
+                remoteRef: { key: pg-substrate-owner }
+              - secretKey: SUBSTRATE_READWRITE_PASSWORD
+                remoteRef: { key: pg-substrate-readwrite }
+
+  - it: builds the connection strings of Substrate, in the same database
+    template: externalsecrets-substrate.yaml
+    asserts:
+      - hasDocuments:
+          count: 3
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: metadata
+          value: { name: substrate-postgres-owner, namespace: ate-system }
+        documentIndex: 0
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef: { kind: SecretStore, name: keyvault }
+            target:
+              name: substrate-postgres-owner
+              creationPolicy: Owner
+              template:
+                engineVersion: v2
+                data:
+                  ownerConnectionString: "postgres://substrate_owner_user:{{ .password }}@pg-test.postgres.database.azure.com:5432/kagent?sslmode=require"
+            data:
+              - secretKey: password
+                remoteRef: { key: pg-substrate-owner }
+        documentIndex: 0
+      - equal:
+          path: metadata
+          value: { name: substrate-postgres-readwrite, namespace: ate-system }
+        documentIndex: 1
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef: { kind: SecretStore, name: keyvault }
+            target:
+              name: substrate-postgres-readwrite
+              creationPolicy: Owner
+              template:
+                engineVersion: v2
+                data:
+                  readWriteConnectionString: "postgres://substrate_readwrite_user:{{ .password }}@pg-test.postgres.database.azure.com:5432/kagent?sslmode=require"
+            data:
+              - secretKey: password
+                remoteRef: { key: pg-substrate-readwrite }
+        documentIndex: 1
+
+  - it: gives atelet the RustFS keys under the names it reads
+    template: externalsecrets-substrate.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: metadata
+          value: { name: kagent-rustfs-credentials, namespace: ate-system }
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef: { kind: SecretStore, name: keyvault }
+            target:
+              name: kagent-rustfs-credentials
+              creationPolicy: Owner
+            data:
+              - secretKey: AWS_ACCESS_KEY_ID
+                remoteRef: { key: rustfs-access-key }
+              - secretKey: AWS_SECRET_ACCESS_KEY
+                remoteRef: { key: rustfs-secret-key }
+
+  # The issuer is compared as is: AKS ends it with a slash.
+  - it: tells the Substrate API to trust the tokens of the cluster
+    template: ate-api-authentication.yaml
+    asserts:
+      - equal:
+          path: metadata
+          value: { name: ate-api-authentication, namespace: ate-system }
+      - equal:
+          path: data
+          value:
+            authentication.yaml: |
+              jwtProviders:
+                - name: kubernetes
+                  issuer: "https://oidc.example.org/tenant/cluster/"
+                  audiences: ["api.ate-system.svc"]

@@ -17,6 +17,7 @@ override_data {
       location                 = "francecentral"
       key_vault_name           = "kv-agtevt"
       key_vault_uri            = "https://kv-agtevt.vault.azure.net/"
+      postgres_fqdn            = "pg-agtevt.postgres.database.azure.com"
       public_ip_address        = null
       public_ip_name           = null
       public_hosts             = null
@@ -32,6 +33,9 @@ override_data {
         gateway        = { client_id = "11111111-0000-0000-0000-000000000001", principal_id = "11111111-0000-0000-0000-000000000101", name = "id-agtevt-gateway", namespace = "agentgateway-system", service_account = "ai-gateway" }
         gateway-public = { client_id = "11111111-0000-0000-0000-000000000002", principal_id = "11111111-0000-0000-0000-000000000102", name = "id-agtevt-gateway-public", namespace = "agentgateway-system", service_account = "public-gateway" }
         librechat      = { client_id = "11111111-0000-0000-0000-000000000003", principal_id = "11111111-0000-0000-0000-000000000103", name = "id-agtevt-librechat", namespace = "librechat", service_account = "keyvault-reader" }
+        kagent         = { client_id = "11111111-0000-0000-0000-000000000004", principal_id = "11111111-0000-0000-0000-000000000104", name = "id-agtevt-kagent", namespace = "kagent", service_account = "keyvault-reader" }
+        substrate      = { client_id = "11111111-0000-0000-0000-000000000005", principal_id = "11111111-0000-0000-0000-000000000105", name = "id-agtevt-substrate", namespace = "ate-system", service_account = "keyvault-reader" }
+        db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", principal_id = "11111111-0000-0000-0000-000000000106", name = "id-agtevt-db-prep", namespace = "kagent", service_account = "db-prep" }
       }
       gateway_api_audience = "33333333-0000-0000-0000-000000000001"
       gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
@@ -44,6 +48,7 @@ override_data {
   target          = data.azurerm_kubernetes_cluster.this
   override_during = plan
   values = {
+    oidc_issuer_url = "https://francecentral.oic.prod-aks.azure.com/tenant/cluster/"
     kube_admin_config = [{
       host                   = "https://aks-agtevt.example.invalid:443"
       client_certificate     = "Y2VydA=="
@@ -399,7 +404,11 @@ run "nothing_public_when_the_state_has_no_public_outputs" {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
           librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
         }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
     }
   }
@@ -440,7 +449,11 @@ run "public_gateway_follows_public_hosts" {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
           librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
         }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
     }
   }
@@ -550,7 +563,11 @@ run "published_names_survive_the_model_fallback" {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
           librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
         }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
     }
   }
@@ -632,7 +649,11 @@ run "other_aliases_follow_in_order" {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
           librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
         }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
     }
   }
@@ -814,7 +835,11 @@ run "librechat_title_model_without_gpt_light" {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
           librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
         }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
     }
   }
@@ -847,7 +872,11 @@ run "librechat_needs_a_published_model" {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
           librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
         }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
     }
   }
@@ -925,7 +954,11 @@ run "kagent_host_follows_public_hosts" {
           gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
           gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
           librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
         }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
     }
   }
@@ -1018,6 +1051,60 @@ run "kagent_crds_are_pinned" {
   }
 }
 
+run "kagent_bootstrap_release" {
+  command = plan
+
+  assert {
+    condition = (
+      length(helm_release.kagent_bootstrap) == 1 &&
+      helm_release.kagent_bootstrap[0].name == "kagent-bootstrap" &&
+      helm_release.kagent_bootstrap[0].namespace == "kagent" &&
+      helm_release.kagent_bootstrap[0].repository == null &&
+      endswith(helm_release.kagent_bootstrap[0].chart, "/charts/kagent-bootstrap") &&
+      helm_release.kagent_bootstrap[0].version == yamldecode(file("${helm_release.kagent_bootstrap[0].chart}/Chart.yaml")).version &&
+      helm_release.kagent_bootstrap[0].wait == true &&
+      helm_release.kagent_bootstrap[0].wait_for_jobs == true &&
+      helm_release.kagent_bootstrap[0].atomic == true &&
+      helm_release.kagent_bootstrap[0].timeout == 600
+    )
+    error_message = "kagent-bootstrap must install the local chart, at its version, in kagent, and wait for its Jobs."
+  }
+  assert {
+    condition = jsonencode(yamldecode(helm_release.kagent_bootstrap[0].values[0])) == jsonencode({
+      keyVaultUrl = "https://kv-agtevt.vault.azure.net/"
+      tenantId    = "00000000-0000-0000-0000-000000000000"
+      clientIds = {
+        kagent    = "11111111-0000-0000-0000-000000000004"
+        substrate = "11111111-0000-0000-0000-000000000005"
+        dbPrep    = "11111111-0000-0000-0000-000000000006"
+      }
+      clusterIssuer = "https://francecentral.oic.prod-aks.azure.com/tenant/cluster/"
+      postgres = {
+        host      = "pg-agtevt.postgres.database.azure.com"
+        adminUser = "id-agtevt-db-prep"
+      }
+    })
+    error_message = "The chart must get the vault, the three identities, the issuer of the cluster and the PostgreSQL server of phase 1."
+  }
+  # A plan does not show depends_on: read it in the body of the resource.
+  assert {
+    condition = alltrue([
+      for dependency in [
+        "kubernetes_namespace_v1.kagent,",
+        "kubernetes_namespace_v1.substrate,",
+        "kubernetes_namespace_v1.podcert,",
+        "helm_release.external_secrets,",
+        "helm_release.kagent_crds,",
+        "helm_release.substrate_crds,",
+        ] : strcontains(
+        split("\n}\n", split("resource \"helm_release\" \"${replace(helm_release.kagent_bootstrap[0].name, "-", "_")}\" {", file("kagent.tf"))[1])[0],
+        dependency,
+      )
+    ])
+    error_message = "kagent-bootstrap comes after External Secrets, the namespaces and the CRDs."
+  }
+}
+
 run "nothing_from_kagent_when_disabled" {
   command = plan
 
@@ -1031,7 +1118,8 @@ run "nothing_from_kagent_when_disabled" {
       length(kubernetes_namespace_v1.substrate) == 0 &&
       length(kubernetes_namespace_v1.podcert) == 0 &&
       length(helm_release.kagent_crds) == 0 &&
-      length(helm_release.substrate_crds) == 0
+      length(helm_release.substrate_crds) == 0 &&
+      length(helm_release.kagent_bootstrap) == 0
     )
     error_message = "With kagent_enabled = false nothing of kagent.tf may exist."
   }
