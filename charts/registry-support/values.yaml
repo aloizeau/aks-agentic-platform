@@ -1,0 +1,43 @@
+# terraform/platform/registry.tf sets every value down to callers. Those
+# placeholders only let "helm lint" and "helm template" run on the chart alone.
+
+keyVaultUrl: https://placeholder.vault.azure.net/
+tenantId: 00000000-0000-0000-0000-000000000000
+
+# Client IDs of the managed identities of phase 1.
+clientIds:
+  # agentregistry/keyvault-reader
+  agentregistry: 00000000-0000-0000-0000-000000000000
+  # agentregistry/db-prep, the administrator of PostgreSQL
+  dbPrep: 00000000-0000-0000-0000-000000000000
+
+postgres:
+  host: placeholder.postgres.database.azure.com
+  # Name of the db-prep identity: its PostgreSQL login.
+  adminUser: placeholder
+
+# Who may reach agentregistry, and nobody else: its API writes and asks nobody
+# for a token.
+callers:
+  # Namespace of the proxies that sign users in.
+  portalNamespace: portal
+  # Release name of the oauth2-proxy of the registry: the label
+  # app.kubernetes.io/instance of its pods.
+  proxyInstance: oauth2-proxy-registry
+  # Release name of registry-catalog, in this namespace: the same label, on the
+  # pods of its Job.
+  catalogInstance: registry-catalog
+
+# Same images as charts/kagent-bootstrap. Digests of the multi-architecture
+# indexes on registry-1.docker.io.
+images:
+  # A shell, curl and jq.
+  tools:
+    repository: docker.io/alpine/k8s
+    tag: 1.37.4
+    digest: sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+  # psql.
+  postgres:
+    repository: docker.io/library/postgres
+    tag: 17.9-alpine3.23
+    digest: sha256:c7526c0f6c3f30260a563d7bcf8ad778effac59a44f8ffa86678c35418338609

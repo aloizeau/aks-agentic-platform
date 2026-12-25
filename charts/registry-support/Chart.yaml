@@ -1,0 +1,8 @@
+apiVersion: v2
+name: registry-support
+description: What agentregistry needs next to it, its PostgreSQL role, its connection Secret read from Key Vault, and the network policy that says who may reach it.
+type: application
+# Bump it with every change, scripts included: Terraform compares the version
+# and the values, not the files, and the Job carries the version in its name,
+# so a new version runs it again. registry.tf pins the same.
+version: 0.1.0

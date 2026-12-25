@@ -1,0 +1,62 @@
+{{- /* What the values put in the catalogue and in the Job below. */ -}}
+{{- $content := print (include "registry-catalog.documents" .) .Values.registryUrl (include "registry-catalog.image" .Values.image) -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # The template of a Job cannot change: a new version or a new content needs a
+  # new Job, which then writes the catalogue again.
+  name: registry-catalog-{{ .Chart.Version }}-{{ $content | sha256sum | trunc 8 }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  backoffLimit: 4
+  # Less than the timeout of the Helm release, 600 s.
+  activeDeadlineSeconds: 540
+  template:
+    metadata:
+      labels:
+        # The network policy of registry-support lets these pods in by this label.
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: apply
+          image: {{ include "registry-catalog.image" .Values.image }}
+          command: [/bin/sh, /catalog/apply.sh]
+          env:
+            - name: REGISTRY_URL
+              value: {{ .Values.registryUrl | quote }}
+            - name: CATALOG_FILE
+              value: /catalog/catalog.yaml
+            - name: WORK_DIR
+              value: /work
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: catalog
+              mountPath: /catalog
+              readOnly: true
+            - name: work
+              mountPath: /work
+      volumes:
+        - name: catalog
+          configMap:
+            name: registry-catalog
+        - name: work
+          emptyDir:
+            sizeLimit: 10Mi

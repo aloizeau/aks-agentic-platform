@@ -1,0 +1,8 @@
+apiVersion: v2
+name: registry-catalog
+description: The content of agentregistry, the agents of the platform and the MCP server that calls them, and the Job that writes it.
+type: application
+# Bump it with every change, the script included: Terraform compares the version
+# and the values, not the files, and the Job carries the version in its name, so
+# a new version runs it again. registry.tf pins the same.
+version: 0.1.0

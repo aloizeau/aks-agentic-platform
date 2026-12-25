@@ -1,0 +1,31 @@
+# agentregistry signs nobody in: whoever reaches this port can write and delete.
+# The metrics are on the same port, hence no access for Prometheus. A release of
+# its own, to exist before the server starts. Kubelet probes and kubectl
+# port-forward come from the node, which Cilium admits whatever the policies say.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agentregistry
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: agentregistry
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # The proxy that signs users in, and no other pod of its namespace. The
+        # public route in front of it lets only GET and HEAD through.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.callers.portalNamespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Values.callers.proxyInstance | quote }}
+        # The Job that writes the catalogue, in this namespace.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Values.callers.catalogInstance | quote }}
+      ports:
+        - protocol: TCP
+          port: 8080

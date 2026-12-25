@@ -1,0 +1,72 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["keyVaultUrl", "tenantId", "clientIds", "postgres", "callers", "images"],
+  "definitions": {
+    "dnsLabel": {
+      "type": "string",
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+    },
+    "guid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "digest"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string", "minLength": 1 },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      }
+    }
+  },
+  "properties": {
+    "keyVaultUrl": { "type": "string", "pattern": "^https://[^/]+" },
+    "tenantId": { "$ref": "#/definitions/guid" },
+    "clientIds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agentregistry", "dbPrep"],
+      "properties": {
+        "agentregistry": { "$ref": "#/definitions/guid" },
+        "dbPrep": { "$ref": "#/definitions/guid" }
+      }
+    },
+    "postgres": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "adminUser"],
+      "properties": {
+        "host": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$"
+        },
+        "adminUser": { "type": "string", "minLength": 1 }
+      }
+    },
+    "callers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["portalNamespace", "proxyInstance", "catalogInstance"],
+      "properties": {
+        "portalNamespace": { "$ref": "#/definitions/dnsLabel" },
+        "proxyInstance": { "$ref": "#/definitions/dnsLabel" },
+        "catalogInstance": { "$ref": "#/definitions/dnsLabel" }
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tools", "postgres"],
+      "properties": {
+        "tools": { "$ref": "#/definitions/image" },
+        "postgres": { "$ref": "#/definitions/image" }
+      }
+    }
+  }
+}

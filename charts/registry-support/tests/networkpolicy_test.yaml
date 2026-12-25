@@ -1,0 +1,57 @@
+suite: Network policy of agentregistry
+release:
+  name: registry-support
+  namespace: registry-test
+values:
+  - ./values/base.yaml
+templates:
+  - networkpolicy.yaml
+tests:
+  # In "from", a namespace and a pod selector of one entry must both match. A pod
+  # selector alone means the namespace of the policy. Prometheus is not there:
+  # the port of the metrics is the one that writes.
+  - it: registry_accepts_only_its_proxy_and_the_catalog_job
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: NetworkPolicy
+      - isAPIVersion:
+          of: networking.k8s.io/v1
+      - equal:
+          path: metadata.namespace
+          value: registry-test
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: agentregistry
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: portal-test
+                    podSelector:
+                      matchLabels:
+                        app.kubernetes.io/instance: proxy-test
+                  - podSelector:
+                      matchLabels:
+                        app.kubernetes.io/instance: catalog-test
+                ports:
+                  - protocol: TCP
+                    port: 8080
+
+  - it: refuses an empty caller, whose selector would match nothing
+    set:
+      callers.portalNamespace: ""
+      callers.proxyInstance: ""
+      callers.catalogInstance: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/callers/portalNamespace'"
+      - failedTemplate:
+          errorPattern: "at '/callers/proxyInstance'"
+      - failedTemplate:
+          errorPattern: "at '/callers/catalogInstance'"

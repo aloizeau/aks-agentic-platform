@@ -12,6 +12,8 @@ The manifests that `terraform/platform` installs. Terraform sets the values; the
 | `librechat-support` | What the official LibreChat chart needs next to it: the ServiceAccount and SecretStore that read Key Vault, the three ExternalSecrets that fill its Secrets (application, Meilisearch, MongoDB) and, with `chatHost`, the route on `public-gateway` |
 | `monitoring-support` | What kube-prometheus-stack needs next to it: the NetworkPolicy that lets only the oauth2-proxy of Grafana and Prometheus reach Grafana |
 | `dashboards` | The two Grafana dashboards, in French, one ConfigMap per file of `files/`: usage and cost, agents and MCP. The sidecar of Grafana loads them into the folder `folder` |
+| `registry-support` | What agentregistry needs next to it: the ServiceAccounts and SecretStores that read Key Vault, the ExternalSecret that builds its connection string, a Job that creates its PostgreSQL role, and the NetworkPolicy that lets only its oauth2-proxy and the catalogue Job reach it |
+| `registry-catalog` | The content of agentregistry, one `Agent` per agent of kagent and the MCP server that calls them, and the Job that writes it. The Job fails if the registry refuses one entry |
 | `portal` | What oauth2-proxy needs in front of the admin UIs: the ServiceAccount it runs under, which also reads Key Vault, and per entry of `uis` a Secret (cookie secret and client ID, no client secret) and a route on `public-gateway`, limited to the HTTP `methods` of the entry when it lists some |
 
 ## Change a chart
@@ -78,13 +80,33 @@ After new values in Key Vault, for example with a new `secret_version` (see [SEC
 
 Grafana does not let anyone save these dashboards: change `files/*.json`, then the version. A metric that is not in `tests/metrics.txt` fails the tests: add it there from the documentation of its exporter, not from memory.
 
+### `registry-support`
+
+As for `kagent-bootstrap`, the Job carries the version (`registry-db-prep-<version>`), cannot change without a new one, and sets the password again from its Secret. `files/token.sh` is a copy of the one of `kagent-bootstrap`: change both, a test compares them.
+
+After a new password in Key Vault, make External Secrets read it (`kubectl -n agentregistry annotate externalsecret --all "force-sync=$(Get-Date -UFormat %s)" --overwrite`), bump the version, run `deploy-platform.ps1`, then restart the server, which reads its Secret only when it starts. This has not been tried on a cluster.
+
+**Stop the server before you start another one; `rollout restart` does not.** Its role is limited to 10 connections. The server holds 6 at rest and needs 9 to start, so a second pod cannot start next to the first. To restart it:
+
+```powershell
+kubectl -n agentregistry scale deployment agentregistry --replicas 0
+kubectl -n agentregistry wait pod -l app.kubernetes.io/name=agentregistry --for=delete --timeout=60s
+kubectl -n agentregistry scale deployment agentregistry --replicas 1
+```
+
+Before an upgrade of the `agentregistry` release that changes its pod, run the first two commands: the upgrade puts the replica back.
+
+### `registry-catalog`
+
+The name of the Job carries the version and a hash of the content: a change of `agents` in `terraform/platform` writes the catalogue again. **Nothing is ever deleted**: an agent removed or renamed stays in the registry until someone deletes it through its API.
+
 ## Tests
 
 The `charts` job of [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs, for each chart:
 
 1. `helm lint` and `helm unittest` (helm-unittest plugin, tests in `tests/`);
 2. `helm template` piped to kubeconform, with the default values, then with each `ci/*.yaml` of the chart, which turns optional parts on;
-3. every `tests/*_test.sh`: for `kagent-bootstrap`, the scripts of the chart with fake commands; for `gateway`, a byte-for-byte comparison of the render without its kagent options with the files of `tests/golden/`; for `dashboards`, the JSON model, the PromQL syntax and the metric names. That one needs `jq` and `promtool`, at the version the workflow pins.
+3. every `tests/*_test.sh`: for `kagent-bootstrap`, the scripts of the chart with fake commands; for `registry-support` and `registry-catalog`, theirs in the same way; for `gateway`, a byte-for-byte comparison of the render without its kagent options with the files of `tests/golden/`; for `dashboards`, the JSON model, the PromQL syntax and the metric names. That one needs `jq` and `promtool`, at the version the workflow pins.
 
 To run `helm lint` and `helm unittest` locally:
 

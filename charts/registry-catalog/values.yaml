@@ -1,0 +1,19 @@
+# terraform/platform/registry.tf sets every value down to agents. Those
+# placeholders only let "helm lint" and "helm template" run on the chart alone.
+
+# Base URL of agentregistry, inside the cluster.
+registryUrl: http://placeholder.example.org
+
+# MCP endpoint of kagent, as the internal gateway publishes it.
+mcpUrl: http://placeholder.example.org/mcp
+
+# One entry of the catalogue each:
+#   - name: platform-guide
+#     description: Explique l'architecture de la plateforme.
+agents: []
+
+# Same image as charts/kagent-bootstrap: a shell, curl and jq.
+image:
+  repository: docker.io/alpine/k8s
+  tag: 1.37.4
+  digest: sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887

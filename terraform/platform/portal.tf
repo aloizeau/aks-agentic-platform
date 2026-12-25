@@ -1,8 +1,8 @@
 # Sign-in with Entra ID in front of the admin UIs: public gateway, one
-# oauth2-proxy per UI, the UI. kagent has no sign-in of its own, and Grafana
-# trusts the name its proxy sends. Only for the UIs that are installed and have a
-# public host: without one, phase 1 creates no portal application and
-# portal_client_id is null.
+# oauth2-proxy per UI, the UI. kagent and the registry have no sign-in of their
+# own, and Grafana trusts the name its proxy sends. Only for the UIs that are
+# installed and have a public host: without one, phase 1 creates no portal
+# application and portal_client_id is null.
 locals {
   uis = {
     for name, ui in {
@@ -30,6 +30,16 @@ locals {
         upstream      = "http://kps-grafana.${local.monitoring_namespace}.svc.cluster.local:80"
         extra_args    = {}
         methods       = null
+      } : null
+
+      # Whoever reaches the registry can write to it: users only read.
+      registry = var.registry_enabled ? {
+        host          = local.registry_host
+        cookie_secret = "oauth2-cookie-registry"
+        listener      = "https-registry"
+        upstream      = local.registry_url
+        extra_args    = {}
+        methods       = ["GET", "HEAD"]
       } : null
     } : name => ui if try(ui.host, null) != null
   }
@@ -79,6 +89,7 @@ resource "helm_release" "portal" {
   depends_on = [
     helm_release.external_secrets,
     helm_release.gateway,
+    helm_release.agentregistry,
     kubernetes_namespace_v1.portal,
   ]
 }
@@ -92,7 +103,8 @@ resource "helm_release" "oauth2_proxy" {
   for_each = local.uis
 
   # Also the name of the Service, which the route of the portal chart targets,
-  # and the label by which the network policy of Grafana knows its proxy.
+  # and the label by which the network policies of Grafana and of the registry
+  # know their proxy.
   name       = "oauth2-proxy-${each.key}"
   namespace  = local.portal_namespace
   repository = "https://oauth2-proxy.github.io/manifests"
@@ -161,5 +173,6 @@ resource "helm_release" "oauth2_proxy" {
     helm_release.portal,
     helm_release.kagent,
     helm_release.kps,
+    helm_release.agentregistry,
   ]
 }

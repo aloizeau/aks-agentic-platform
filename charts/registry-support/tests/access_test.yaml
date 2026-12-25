@@ -1,0 +1,116 @@
+suite: Identities and Key Vault access
+release:
+  name: registry-support
+  namespace: registry-test
+values:
+  - ./values/base.yaml
+tests:
+  - it: names the ServiceAccounts as phase 1 expects, each with its client ID
+    template: serviceaccounts.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata
+          value:
+            name: keyvault-reader
+            namespace: registry-test
+            annotations:
+              azure.workload.identity/client-id: bbbbbbbb-0000-0000-0000-000000000001
+        documentIndex: 0
+      - equal:
+          path: metadata
+          value:
+            name: db-prep
+            namespace: registry-test
+            annotations:
+              azure.workload.identity/client-id: bbbbbbbb-0000-0000-0000-000000000002
+        documentIndex: 1
+
+  - it: reads Key Vault with those ServiceAccounts, tenant on the store
+    template: secretstores.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: SecretStore
+      - isAPIVersion:
+          of: external-secrets.io/v1
+      - equal:
+          path: metadata
+          value: { name: keyvault, namespace: registry-test }
+        documentIndex: 0
+      - equal:
+          path: spec
+          value:
+            provider:
+              azurekv:
+                authType: WorkloadIdentity
+                vaultUrl: https://kv-test.vault.azure.net/
+                tenantId: aaaaaaaa-0000-0000-0000-000000000001
+                serviceAccountRef:
+                  name: keyvault-reader
+        documentIndex: 0
+      - equal:
+          path: metadata
+          value: { name: keyvault-db-prep, namespace: registry-test }
+        documentIndex: 1
+      - equal:
+          path: spec
+          value:
+            provider:
+              azurekv:
+                authType: WorkloadIdentity
+                vaultUrl: https://kv-test.vault.azure.net/
+                tenantId: aaaaaaaa-0000-0000-0000-000000000001
+                serviceAccountRef:
+                  name: db-prep
+        documentIndex: 1
+
+  # The migrator of agentregistry parses it as a URL. urlquery writes a space as
+  # "+", which means a plus sign in this part of a URL.
+  - it: builds a connection string that any password survives
+    template: externalsecrets.yaml
+    documentIndex: 0
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: metadata
+          value: { name: agentregistry-database, namespace: registry-test }
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef: { kind: SecretStore, name: keyvault }
+            target:
+              name: agentregistry-database
+              creationPolicy: Owner
+              template:
+                engineVersion: v2
+                data:
+                  AGENT_REGISTRY_DATABASE_URL: 'postgres://agentregistry:{{ .password | urlquery | replace "+" "%20" }}@pg-test.postgres.database.azure.com:5432/agentregistry?sslmode=require'
+            data:
+              - secretKey: password
+                remoteRef: { key: pg-agentregistry }
+
+  - it: gives the SQL Job the same password, read with its own identity
+    template: externalsecrets.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata
+          value: { name: registry-db-prep-password, namespace: registry-test }
+      - equal:
+          path: spec
+          value:
+            refreshInterval: 1h
+            secretStoreRef: { kind: SecretStore, name: keyvault-db-prep }
+            target:
+              name: registry-db-prep-password
+              creationPolicy: Owner
+            data:
+              - secretKey: REGISTRY_PASSWORD
+                remoteRef: { key: pg-agentregistry }

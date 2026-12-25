@@ -1,0 +1,11 @@
+{{- /* "replace": Unix line endings, even from a Windows checkout. */ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: registry-db-prep-scripts
+  namespace: {{ .Release.Namespace }}
+data:
+  {{- range $name := list "token.sh" "db-prep.sh" "registry-setup.sql" }}
+  {{ $name }}: |
+    {{- $.Files.Get (printf "files/%s" $name) | replace "\r\n" "\n" | nindent 4 }}
+  {{- end }}

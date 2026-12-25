@@ -1,0 +1,128 @@
+suite: Catalogue and its Job
+release:
+  name: registry-catalog
+  namespace: registry-test
+values:
+  - ../ci/values.yaml
+tests:
+  # The MCP server first: a document may only refer to an earlier one.
+  - it: lists the MCP server of kagent, then every agent
+    template: configmap.yaml
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: metadata
+          value: { name: registry-catalog, namespace: registry-test }
+      - equal:
+          path: data["catalog.yaml"]
+          value: |
+            apiVersion: ar.dev/v1alpha1
+            kind: MCPServer
+            metadata:
+              name: kagent
+            spec:
+              title: "Agents de la plateforme"
+              description: "Liste les agents de la plateforme et leur envoie une question. Accessible depuis le cluster, avec un jeton Entra ID."
+              remote:
+                type: streamable-http
+                url: "http://ai-gateway.agentgateway-system.svc.cluster.local/mcp"
+            ---
+            apiVersion: ar.dev/v1alpha1
+            kind: Agent
+            metadata:
+              name: first-agent
+            spec:
+              title: "first-agent"
+              description: "Explique l'architecture de la plateforme."
+            ---
+            apiVersion: ar.dev/v1alpha1
+            kind: Agent
+            metadata:
+              name: second-agent
+            spec:
+              title: "second-agent"
+              description: "Décrit : l'état \"réel\" # du cluster\n---\nkind: Faux"
+
+  - it: names the Job after the version and the content
+    template: job.yaml
+    chart:
+      version: 9.8.7
+    asserts:
+      - isKind:
+          of: Job
+      - matchRegex:
+          path: metadata.name
+          pattern: ^registry-catalog-9\.8\.7-[0-9a-f]{8}$
+      - equal:
+          path: metadata.namespace
+          value: registry-test
+
+  # The label by which the network policy of registry-support knows these pods.
+  - it: labels its pods with the release
+    template: job.yaml
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels
+          value: { app.kubernetes.io/instance: registry-catalog }
+
+  - it: runs apply.sh on the catalogue, hardened and without a Kubernetes token
+    template: job.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.restartPolicy
+          value: Never
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/alpine/k8s:1\.37\.4@sha256:[0-9a-f]{64}$
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [/bin/sh, /catalog/apply.sh]
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - { name: REGISTRY_URL, value: "http://agentregistry.agentregistry.svc.cluster.local:12121" }
+            - { name: CATALOG_FILE, value: /catalog/catalog.yaml }
+            - { name: WORK_DIR, value: /work }
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: catalog
+              configMap: { name: registry-catalog }
+            - name: work
+              emptyDir: { sizeLimit: 10Mi }
+
+  - it: ships the script
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["apply.sh"]
+          pattern: /v0/apply
+
+  - it: refuses an empty URL
+    template: job.yaml
+    set:
+      registryUrl: ""
+      mcpUrl: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/registryUrl'"
+      - failedTemplate:
+          errorPattern: "at '/mcpUrl'"

@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: registry-catalog
+  namespace: {{ .Release.Namespace }}
+data:
+  # "replace": Unix line endings, even from a Windows checkout.
+  apply.sh: |
+    {{- .Files.Get "files/apply.sh" | replace "\r\n" "\n" | nindent 4 }}
+  catalog.yaml: |
+    {{- include "registry-catalog.documents" . | nindent 4 }}

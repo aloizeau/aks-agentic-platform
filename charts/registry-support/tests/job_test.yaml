@@ -1,0 +1,130 @@
+suite: Job that prepares the database
+release:
+  name: registry-support
+  namespace: registry-test
+values:
+  - ./values/base.yaml
+tests:
+  - it: names the Job after the chart version, so that a new version runs it again
+    template: job-db-prep.yaml
+    chart:
+      version: 9.8.7
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: metadata
+          value: { name: registry-db-prep-9.8.7, namespace: registry-test }
+
+  - it: fetches the token in an init container, into memory
+    template: job-db-prep.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: db-prep
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.metadata.labels
+          value: { azure.workload.identity/use: "true" }
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile: { type: RuntimeDefault }
+      - equal:
+          path: spec.template.spec.initContainers[0].command
+          value: [/bin/sh, /scripts/token.sh]
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].image
+          pattern: ^docker\.io/alpine/k8s:1\.37\.4@sha256:[0-9a-f]{64}$
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext
+          value: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: token
+            emptyDir:
+              medium: Memory
+              sizeLimit: 1Mi
+
+  - it: runs db-prep.sh as the administrator, on the database of the registry, password from the Secret
+    template: job-db-prep.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [/bin/sh, /scripts/db-prep.sh]
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/library/postgres:17\.[0-9]+-alpine[0-9.]+@sha256:[0-9a-f]{64}$
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value: *hardened
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: registry-db-prep-password
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - { name: TOKEN_DIR, value: /token }
+            - { name: SQL_DIR, value: /scripts }
+            - { name: PGHOST, value: pg-test.postgres.database.azure.com }
+            - { name: PGPORT, value: "5432" }
+            - { name: PGUSER, value: id-test-db-prep }
+            - { name: PGDATABASE, value: agentregistry }
+            - { name: PGSSLMODE, value: require }
+            - { name: PGCONNECT_TIMEOUT, value: "15" }
+
+  - it: ships the scripts
+    template: scripts.yaml
+    asserts:
+      - equal:
+          path: metadata
+          value: { name: registry-db-prep-scripts, namespace: registry-test }
+      - matchRegex:
+          path: data["token.sh"]
+          pattern: client_assertion
+      - matchRegex:
+          path: data["db-prep.sh"]
+          pattern: single-transaction
+      - matchRegex:
+          path: data["registry-setup.sql"]
+          pattern: CONNECTION LIMIT 10
+
+  - it: grants no Kubernetes right
+    asserts:
+      - not: true
+        containsDocument:
+          kind: ClusterRole
+          apiVersion: rbac.authorization.k8s.io/v1
+          any: true
+      - not: true
+        containsDocument:
+          kind: Role
+          apiVersion: rbac.authorization.k8s.io/v1
+          any: true
+
+  - it: refuses an empty server name or digest
+    template: job-db-prep.yaml
+    set:
+      postgres.host: ""
+      images.tools.digest: ""
+      images.postgres.digest: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/postgres/host'"
+      - failedTemplate:
+          errorPattern: "at '/images/tools/digest'"
+      - failedTemplate:
+          errorPattern: "at '/images/postgres/digest'"

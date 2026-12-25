@@ -36,6 +36,7 @@ override_data {
         kagent         = { client_id = "11111111-0000-0000-0000-000000000004", principal_id = "11111111-0000-0000-0000-000000000104", name = "id-agtevt-kagent", namespace = "kagent", service_account = "keyvault-reader" }
         substrate      = { client_id = "11111111-0000-0000-0000-000000000005", principal_id = "11111111-0000-0000-0000-000000000105", name = "id-agtevt-substrate", namespace = "ate-system", service_account = "keyvault-reader" }
         db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", principal_id = "11111111-0000-0000-0000-000000000106", name = "id-agtevt-db-prep", namespace = "kagent", service_account = "db-prep" }
+        agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008", principal_id = "11111111-0000-0000-0000-000000000108", name = "id-agtevt-agentregistry", namespace = "agentregistry", service_account = "keyvault-reader" }
         portal         = { client_id = "11111111-0000-0000-0000-000000000007", principal_id = "11111111-0000-0000-0000-000000000107", name = "id-agtevt-portal", namespace = "portal", service_account = "oauth2-proxy" }
       }
       gateway_api_audience = "33333333-0000-0000-0000-000000000001"
@@ -87,6 +88,8 @@ variables {
   monitoring_enabled        = null
   prometheus_retention_days = null
   prometheus_storage_gb     = null
+
+  registry_enabled = null
 }
 
 run "defaults" {
@@ -499,6 +502,7 @@ run "nothing_public_when_the_state_has_no_public_outputs" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -548,6 +552,7 @@ run "public_gateway_follows_public_hosts" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -662,6 +667,7 @@ run "published_names_survive_the_model_fallback" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -753,6 +759,7 @@ run "other_aliases_follow_in_order" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -1015,6 +1022,7 @@ run "librechat_title_model_without_gpt_light" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -1057,6 +1065,7 @@ run "librechat_needs_a_published_model" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -1140,6 +1149,7 @@ run "kagent_host_follows_public_hosts" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -1495,6 +1505,7 @@ run "gateway_values_are_those_of_plan_2_when_disabled" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -1560,6 +1571,7 @@ run "kagent_host_reaches_the_gateway_only_when_public" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -1606,6 +1618,7 @@ run "gateway_listens_for_grafana_only_with_monitoring" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -1619,8 +1632,8 @@ run "gateway_listens_for_grafana_only_with_monitoring" {
     error_message = "The public Gateway must get the Grafana host of phase 1, with or without kagent."
   }
   assert {
-    condition     = !can(yamldecode(helm_release.gateway.values[0]).public.registryHost)
-    error_message = "Nothing listens for the registry before it is installed."
+    condition     = yamldecode(helm_release.gateway.values[0]).public.registryHost == "registry.example.org"
+    error_message = "The public Gateway must get the registry host of phase 1, with or without kagent."
   }
 }
 
@@ -1657,6 +1670,7 @@ run "gateway_does_not_listen_for_grafana_without_monitoring" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -1667,6 +1681,10 @@ run "gateway_does_not_listen_for_grafana_without_monitoring" {
   assert {
     condition     = !can(yamldecode(helm_release.gateway.values[0]).public.grafanaHost)
     error_message = "With monitoring_enabled = false no listener may wait for Grafana."
+  }
+  assert {
+    condition     = yamldecode(helm_release.gateway.values[0]).public.registryHost == "registry.example.org"
+    error_message = "The listener of the registry does not depend on the monitoring."
   }
 }
 
@@ -2034,6 +2052,7 @@ run "no_portal_without_an_interface" {
   variables {
     kagent_enabled     = false
     monitoring_enabled = false
+    registry_enabled   = false
   }
 
   override_data {
@@ -2062,6 +2081,7 @@ run "no_portal_without_an_interface" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2113,6 +2133,7 @@ run "portal_exists_without_kagent" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2124,13 +2145,13 @@ run "portal_exists_without_kagent" {
     condition = (
       length(kubernetes_namespace_v1.portal) == 1 &&
       length(helm_release.portal) == 1 &&
-      jsonencode(keys(helm_release.oauth2_proxy)) == jsonencode(["grafana"]) &&
+      jsonencode(keys(helm_release.oauth2_proxy)) == jsonencode(["grafana", "registry"]) &&
       helm_release.oauth2_proxy["grafana"].name == "oauth2-proxy-grafana"
     )
-    error_message = "Without kagent, the portal must stay, for Grafana only."
+    error_message = "Without kagent, the portal must stay, for Grafana and the registry only."
   }
   assert {
-    condition     = jsonencode(keys(yamldecode(helm_release.portal[0].values[0]).uis)) == jsonencode(["grafana"])
+    condition     = jsonencode(keys(yamldecode(helm_release.portal[0].values[0]).uis)) == jsonencode(["grafana", "registry"])
     error_message = "Without kagent, the portal chart must publish no route to its UI."
   }
 }
@@ -2168,6 +2189,7 @@ run "portal_exists_without_monitoring" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2177,10 +2199,10 @@ run "portal_exists_without_monitoring" {
 
   assert {
     condition = (
-      jsonencode(keys(helm_release.oauth2_proxy)) == jsonencode(["kagent"]) &&
-      jsonencode(keys(yamldecode(helm_release.portal[0].values[0]).uis)) == jsonencode(["kagent"])
+      jsonencode(keys(helm_release.oauth2_proxy)) == jsonencode(["kagent", "registry"]) &&
+      jsonencode(keys(yamldecode(helm_release.portal[0].values[0]).uis)) == jsonencode(["kagent", "registry"])
     )
-    error_message = "Without monitoring, only the kagent UI is published."
+    error_message = "Without monitoring, only the kagent and registry UIs are published."
   }
 }
 
@@ -2214,6 +2236,7 @@ run "portal_release" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2263,6 +2286,13 @@ run "portal_release" {
             listener         = "https-kagent"
             service          = "oauth2-proxy-kagent"
           }
+          registry = {
+            host             = "registry.example.org"
+            cookieSecretName = "oauth2-cookie-registry"
+            listener         = "https-registry"
+            service          = "oauth2-proxy-registry"
+            methods          = ["GET", "HEAD"]
+          }
         }
       })
     )
@@ -2276,9 +2306,11 @@ run "portal_release" {
       strcontains(split("\n}\n", split("resource \"helm_release\" \"portal\" {", file("portal.tf"))[1])[0], "helm_release.gateway,") &&
       strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.portal,") &&
       strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.kagent,") &&
-      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.kps,")
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.kps,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.agentregistry,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"portal\" {", file("portal.tf"))[1])[0], "helm_release.agentregistry,")
     )
-    error_message = "portal follows External Secrets and gateway; each oauth2-proxy follows portal, kagent and kps."
+    error_message = "portal follows External Secrets, gateway and agentregistry; each oauth2-proxy follows portal, kagent, kps and agentregistry."
   }
 }
 
@@ -2311,6 +2343,7 @@ run "oauth2_proxy_is_pinned" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2361,6 +2394,7 @@ run "oauth2_proxy_uses_federated_auth_and_no_secret" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2425,6 +2459,7 @@ run "oauth2_proxy_passes_the_id_token" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2488,6 +2523,7 @@ run "cookie_lives_55_minutes" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2535,6 +2571,7 @@ run "oauth2_proxy_flags_are_the_expected_ones" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2579,6 +2616,24 @@ run "oauth2_proxy_flags_are_the_expected_ones" {
         "oidc-email-claim",
         "oidc-issuer-url",
         "pass-authorization-header",
+        "provider",
+        "redirect-url",
+        "reverse-proxy",
+        "scope",
+        "skip-provider-button",
+        "trusted-proxy-ip",
+        "upstream",
+      ]
+      registry = [
+        "code-challenge-method",
+        "cookie-expire",
+        "cookie-samesite",
+        "cookie-secure",
+        "email-domain",
+        "entra-id-federated-token-auth",
+        "insecure-oidc-skip-nonce",
+        "oidc-email-claim",
+        "oidc-issuer-url",
         "provider",
         "redirect-url",
         "reverse-proxy",
@@ -2644,6 +2699,7 @@ run "kagent_proxy_keeps_its_address" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2731,6 +2787,7 @@ run "grafana_proxy_sends_no_bearer" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -2793,6 +2850,7 @@ run "redirect_url_is_the_kagent_host" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -3059,6 +3117,7 @@ run "grafana_trusts_its_proxy_with_a_public_host" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
           portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
@@ -3138,6 +3197,7 @@ run "nothing_from_monitoring_when_disabled" {
         gateway_api_audience = "33333333-0000-0000-0000-000000000001"
         gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
         librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
         public_hosts         = { chat = "agents.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
@@ -3152,6 +3212,8 @@ run "nothing_from_monitoring_when_disabled" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -3211,4 +3273,291 @@ run "monitoring_limits_are_integers" {
   }
 
   expect_failures = [var.prometheus_retention_days, var.prometheus_storage_gb]
+}
+
+# Without a public host too: the registry is then reached with a port-forward.
+run "registry_is_pinned" {
+  command = plan
+
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.registry) == 1 &&
+      kubernetes_namespace_v1.registry[0].metadata[0].name == "agentregistry" &&
+      try(length(kubernetes_namespace_v1.registry[0].metadata[0].labels), 0) == 0
+    )
+    error_message = "The namespace of the registry must not be open to the public Gateway: its API signs nobody in."
+  }
+  assert {
+    condition = (
+      helm_release.registry_support[0].name == "registry-support" &&
+      helm_release.registry_support[0].namespace == "agentregistry" &&
+      helm_release.registry_support[0].repository == null &&
+      endswith(helm_release.registry_support[0].chart, "/charts/registry-support") &&
+      helm_release.registry_support[0].version == yamldecode(file("${helm_release.registry_support[0].chart}/Chart.yaml")).version &&
+      helm_release.registry_support[0].wait_for_jobs == true &&
+      helm_release.registry_support[0].timeout == 600
+    )
+    error_message = "registry-support must install the local chart, at its version, and wait for the SQL Job."
+  }
+  assert {
+    condition = (
+      helm_release.agentregistry[0].name == "agentregistry" &&
+      helm_release.agentregistry[0].namespace == "agentregistry" &&
+      helm_release.agentregistry[0].repository == "oci://ghcr.io/agentregistry-dev/agentregistry/charts" &&
+      helm_release.agentregistry[0].chart == "agentregistry" &&
+      helm_release.agentregistry[0].version == "0.5.0"
+    )
+    error_message = "agentregistry must be 0.5.0 from ghcr.io, under the name its Service and its pods take."
+  }
+  assert {
+    condition = (
+      helm_release.registry_catalog[0].name == "registry-catalog" &&
+      helm_release.registry_catalog[0].namespace == "agentregistry" &&
+      helm_release.registry_catalog[0].repository == null &&
+      endswith(helm_release.registry_catalog[0].chart, "/charts/registry-catalog") &&
+      helm_release.registry_catalog[0].version == yamldecode(file("${helm_release.registry_catalog[0].chart}/Chart.yaml")).version &&
+      helm_release.registry_catalog[0].wait_for_jobs == true &&
+      helm_release.registry_catalog[0].timeout == 600
+    )
+    error_message = "registry-catalog must install the local chart, at its version, and wait for its Job."
+  }
+  assert {
+    condition = alltrue([
+      for r in [helm_release.registry_support[0], helm_release.agentregistry[0], helm_release.registry_catalog[0]] :
+      r.wait == true && r.atomic == true
+    ])
+    error_message = "Every release of the registry waits and rolls back on failure."
+  }
+  assert {
+    condition = jsonencode(yamldecode(helm_release.registry_support[0].values[0])) == jsonencode({
+      keyVaultUrl = "https://kv-agtevt.vault.azure.net/"
+      tenantId    = "00000000-0000-0000-0000-000000000000"
+      clientIds = {
+        agentregistry = "11111111-0000-0000-0000-000000000008"
+        dbPrep        = "11111111-0000-0000-0000-000000000006"
+      }
+      postgres = {
+        host      = "pg-agtevt.postgres.database.azure.com"
+        adminUser = "id-agtevt-db-prep"
+      }
+      callers = {
+        portalNamespace = "portal"
+        proxyInstance   = "oauth2-proxy-registry"
+        catalogInstance = "registry-catalog"
+      }
+    })
+    error_message = "registry-support must get the vault, the two identities, the server and the only callers of the registry."
+  }
+  # A plan does not show depends_on: read it in the body of the resources.
+  assert {
+    condition = (
+      length(helm_release.registry_support) == 1 &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"registry_support\" {", file("registry.tf"))[1])[0], "helm_release.external_secrets,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"registry_support\" {", file("registry.tf"))[1])[0], "kubernetes_namespace_v1.registry,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"agentregistry\" {", file("registry.tf"))[1])[0], "depends_on = [helm_release.registry_support]") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"registry_catalog\" {", file("registry.tf"))[1])[0], "helm_release.agentregistry,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"registry_catalog\" {", file("registry.tf"))[1])[0], "helm_release.agents,")
+    )
+    error_message = "Order: External Secrets, registry-support (role, Secret, network policy), agentregistry, then registry-catalog, after the agents too."
+  }
+}
+
+# The default of the chart is a cluster role that writes every Secret, behind an
+# API that asks nobody for a token.
+run "registry_has_no_cluster_rights" {
+  command = plan
+
+  assert {
+    condition = (
+      length(helm_release.agentregistry[0].values) == 1 &&
+      jsonencode(yamldecode(helm_release.agentregistry[0].values[0])) == jsonencode({
+        config = { agentRegistryMcpPort = "0" }
+        database = {
+          postgres = {
+            type = "external"
+            external = {
+              secretRef = { name = "agentregistry-database", key = "AGENT_REGISTRY_DATABASE_URL" }
+            }
+          }
+        }
+        rbac = { enabled = false }
+      })
+    )
+    error_message = "agentregistry must have no Kubernetes right, no MCP listener, and the database of registry-support."
+  }
+}
+
+run "registry_route_is_read_only" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition     = jsonencode(yamldecode(helm_release.portal[0].values[0]).uis.registry.methods) == jsonencode(["GET", "HEAD"])
+    error_message = "Any signed-in user could write to the registry: its public route must let only GET and HEAD through."
+  }
+  assert {
+    condition = (
+      !can(yamldecode(helm_release.portal[0].values[0]).uis.kagent.methods) &&
+      !can(yamldecode(helm_release.portal[0].values[0]).uis.grafana.methods)
+    )
+    error_message = "The other interfaces need every method."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.oauth2_proxy["registry"].values[0]).extraArgs["upstream"] == "http://agentregistry.agentregistry.svc.cluster.local:12121" &&
+      yamldecode(helm_release.oauth2_proxy["registry"].values[0]).extraArgs["redirect-url"] == "https://registry.example.org/oauth2/callback" &&
+      yamldecode(helm_release.oauth2_proxy["registry"].values[0]).config.existingSecret == "oauth2-proxy-registry"
+    )
+    error_message = "The proxy of the registry must use its own host and cookie secret."
+  }
+  # The chart sets the label app.kubernetes.io/instance to the release name.
+  assert {
+    condition = (
+      helm_release.oauth2_proxy["registry"].name == yamldecode(helm_release.registry_support[0].values[0]).callers.proxyInstance &&
+      helm_release.oauth2_proxy["registry"].namespace == yamldecode(helm_release.registry_support[0].values[0]).callers.portalNamespace &&
+      helm_release.registry_catalog[0].name == yamldecode(helm_release.registry_support[0].values[0]).callers.catalogInstance
+    )
+    error_message = "The network policy of the registry must let this very proxy and the catalogue Job in."
+  }
+}
+
+run "catalog_lists_every_agent" {
+  command = plan
+
+  variables {
+    agents = {
+      second = { description = "Deuxième agent.", system_prompt = "x" }
+      first  = { description = "Premier agent.", system_prompt = "x" }
+    }
+  }
+
+  assert {
+    condition = jsonencode(yamldecode(helm_release.registry_catalog[0].values[0])) == jsonencode({
+      registryUrl = "http://agentregistry.agentregistry.svc.cluster.local:12121"
+      mcpUrl      = "http://ai-gateway.agentgateway-system.svc.cluster.local/mcp"
+      agents = [
+        { name = "first", description = "Premier agent." },
+        { name = "second", description = "Deuxième agent." },
+      ]
+    })
+    error_message = "The catalogue must list every agent, with its description only: system prompts stay out."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.registry_catalog[0].values[0]).mcpUrl ==
+      yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).mcpServers.kagent.url
+    )
+    error_message = "The catalogue must give the MCP address that LibreChat uses."
+  }
+}
+
+run "no_catalog_without_kagent" {
+  command = plan
+
+  variables {
+    kagent_enabled = false
+  }
+
+  assert {
+    condition = (
+      length(helm_release.registry_catalog) == 0 &&
+      length(helm_release.registry_support) == 1 &&
+      length(helm_release.agentregistry) == 1
+    )
+    error_message = "Without agents there is nothing to list, but the registry stays."
+  }
+}
+
+# With a public host too: the switch wins over it.
+run "nothing_from_registry_when_disabled" {
+  command = plan
+
+  variables {
+    registry_enabled = false
+  }
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          agentregistry  = { client_id = "11111111-0000-0000-0000-000000000008" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.registry) == 0 &&
+      length(helm_release.registry_support) == 0 &&
+      length(helm_release.agentregistry) == 0 &&
+      length(helm_release.registry_catalog) == 0
+    )
+    error_message = "With registry_enabled = false nothing of registry.tf may exist."
+  }
+  assert {
+    condition = (
+      !can(yamldecode(helm_release.gateway.values[0]).public.registryHost) &&
+      jsonencode(keys(helm_release.oauth2_proxy)) == jsonencode(["grafana", "kagent"]) &&
+      jsonencode(keys(yamldecode(helm_release.portal[0].values[0]).uis)) == jsonencode(["grafana", "kagent"])
+    )
+    error_message = "With registry_enabled = false nothing may be published for the registry."
+  }
 }

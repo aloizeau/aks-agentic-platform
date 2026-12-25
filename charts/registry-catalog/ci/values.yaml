@@ -1,0 +1,9 @@
+# Fake values, as Terraform sets them. The second description has what YAML could
+# misread.
+registryUrl: http://agentregistry.agentregistry.svc.cluster.local:12121
+mcpUrl: http://ai-gateway.agentgateway-system.svc.cluster.local/mcp
+agents:
+  - name: first-agent
+    description: Explique l'architecture de la plateforme.
+  - name: second-agent
+    description: "Décrit : l'état \"réel\" # du cluster\n---\nkind: Faux"

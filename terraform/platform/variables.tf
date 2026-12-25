@@ -284,3 +284,13 @@ variable "prometheus_storage_gb" {
     error_message = "prometheus_storage_gb must be an integer from 5 to 200."
   }
 }
+
+# -----------------------------------------------------------------------------
+# Registry
+# -----------------------------------------------------------------------------
+variable "registry_enabled" {
+  description = "Install agentregistry, a read-only catalogue of the agents and of their MCP server. Its public page needs public_hosts. Turning it off keeps its database."
+  type        = bool
+  default     = true
+  nullable    = false
+}

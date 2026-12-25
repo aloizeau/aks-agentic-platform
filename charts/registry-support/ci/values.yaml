@@ -1,0 +1,9 @@
+# Fake values, as Terraform sets them.
+keyVaultUrl: https://kv-example.vault.azure.net/
+postgres:
+  host: pg-example.postgres.database.azure.com
+  adminUser: id-example-db-prep
+callers:
+  portalNamespace: portal
+  proxyInstance: oauth2-proxy-registry
+  catalogInstance: registry-catalog
