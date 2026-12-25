@@ -235,3 +235,43 @@ variable "mcp_request_limit_per_user_per_minute" {
     error_message = "mcp_request_limit_per_user_per_minute must be an integer from 1 to 2147483647."
   }
 }
+
+# -----------------------------------------------------------------------------
+# Monitoring
+# -----------------------------------------------------------------------------
+variable "monitoring_enabled" {
+  description = "Install Prometheus and Grafana, and let agentgateway publish its metrics to them. Turning it off deletes the metrics history."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "prometheus_retention_days" {
+  description = "Days of metrics Prometheus keeps, 1 to 90."
+  type        = number
+  default     = 15
+  nullable    = false
+
+  validation {
+    condition = (
+      var.prometheus_retention_days >= 1 && var.prometheus_retention_days <= 90 &&
+      floor(var.prometheus_retention_days) == var.prometheus_retention_days
+    )
+    error_message = "prometheus_retention_days must be an integer from 1 to 90."
+  }
+}
+
+variable "prometheus_storage_gb" {
+  description = "Size in GiB of the volume of Prometheus, 5 to 200: a managed disk, billed even when the cluster is stopped. Set it before the first deployment: a later change does not resize the existing volume."
+  type        = number
+  default     = 20
+  nullable    = false
+
+  validation {
+    condition = (
+      var.prometheus_storage_gb >= 5 && var.prometheus_storage_gb <= 200 &&
+      floor(var.prometheus_storage_gb) == var.prometheus_storage_gb
+    )
+    error_message = "prometheus_storage_gb must be an integer from 5 to 200."
+  }
+}

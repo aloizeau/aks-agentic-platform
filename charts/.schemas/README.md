@@ -32,6 +32,20 @@ charts/.schemas/fetch-kagent.sh
 
 For a new version, change the tag and the checksums in the script, and the version in `terraform/platform/kagent.tf`.
 
+The schemas of the Prometheus Operator monitors are generated the same way, by `fetch-monitoring.sh`:
+
+| Kinds | Source |
+|---|---|
+| `PodMonitor`, `ServiceMonitor` (`monitoring.coreos.com/v1`) | prometheus-operator v0.96.0, `example/prometheus-operator-crd/` |
+
+The tag and the checksums are in the script. CI runs it before kubeconform; locally:
+
+```sh
+charts/.schemas/fetch-monitoring.sh
+```
+
+The tag is the `appVersion` of the kube-prometheus-stack chart: for a new version, change it and the checksums in the script, and the version in `terraform/platform/monitoring.tf`.
+
 CEL rules (`x-kubernetes-validations`) are not part of JSON Schema: only the API server checks them.
 
 ## Regenerate the committed schemas

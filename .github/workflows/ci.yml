@@ -76,6 +76,7 @@ jobs:
           python3 -c 'import yaml' || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
           charts/.schemas/fetch-agentgateway.sh
           charts/.schemas/fetch-kagent.sh
+          charts/.schemas/fetch-monitoring.sh
       - name: Helm lint, unittest and kubeconform
         run: |
           shopt -s nullglob

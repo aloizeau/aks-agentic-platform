@@ -651,6 +651,24 @@ Describe 'Scripts' {
             $fake.warnedFirst | Should -BeTrue
         }
 
+        It 'destroy-platform.ps1 warns, before the confirmation, that the history of Prometheus is lost' {
+            $change = ConvertTo-Change 'helm_release' @('delete') @{ name = 'kps' } $null
+            $change.address = 'helm_release.kps[0]'
+            $fake.plan = ConvertTo-Plan @($change)
+            $fake.typed = 'aks-agtevt'
+            Mock Read-Host { $fake.warnedFirst = [bool]($fake.messages -match 'volume de Prometheus.*historique'); $fake.typed }
+            & (Join-Path $scripts 'destroy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
+            $fake.warnedFirst | Should -BeTrue
+            $fake.messages -match 'rustfs' | Should -BeNullOrEmpty
+        }
+
+        It 'destroy-platform.ps1 says nothing about Prometheus without monitoring' {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('delete') @{ name = 'gateway' } $null)
+            $fake.typed = 'aks-agtevt'
+            & (Join-Path $scripts 'destroy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
+            $fake.messages -match 'Prometheus' | Should -BeNullOrEmpty
+        }
+
         It 'destroy-platform.ps1 says nothing about snapshots without kagent' {
             $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('delete') @{ name = 'gateway' } $null)
             $fake.typed = 'aks-agtevt'

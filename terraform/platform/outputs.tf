@@ -12,3 +12,8 @@ output "agents" {
   description = "Names of the agents published with kagent. Empty when kagent_enabled is false."
   value       = [for name in keys(var.agents) : name if var.kagent_enabled]
 }
+
+output "monitoring_enabled" {
+  description = "Whether Prometheus and Grafana are installed."
+  value       = var.monitoring_enabled
+}

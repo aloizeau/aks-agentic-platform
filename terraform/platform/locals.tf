@@ -18,6 +18,13 @@ locals {
   podcert_namespace   = "podcertificate-controller-system"
   portal_namespace    = "portal"
 
+  # Imposed by the federated identity of Grafana.
+  monitoring_namespace = "monitoring"
+
+  # Release of the oauth2-proxy in front of Grafana, the only one its network
+  # policy lets in.
+  grafana_proxy_instance = "oauth2-proxy-grafana"
+
   # Given to both substrate and substrate-atelet: they must match.
   substrate_preview = ["PerTemplateSnapshotLocation", "GoldenEgressPolicy"]
 
@@ -33,5 +40,8 @@ locals {
   # One token audience per agent: the gateway limits each agent on it.
   agent_audiences = { for name in keys(var.agents) : name => "agent-${name}" if var.kagent_enabled }
 
-  kagent_host = try(local.public_hosts.kagent, null)
+  kagent_host  = try(local.public_hosts.kagent, null)
+  grafana_host = try(local.public_hosts.grafana, null)
+  # tflint-ignore: terraform_unused_declarations # Read once the registry is installed.
+  registry_host = try(local.public_hosts.registry, null)
 }

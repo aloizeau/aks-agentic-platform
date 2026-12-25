@@ -1,0 +1,57 @@
+suite: Network policy of Grafana
+release:
+  name: monitoring-support
+  namespace: monitoring-test
+templates:
+  - networkpolicy-grafana.yaml
+set:
+  callers:
+    portalNamespace: portal-test
+    grafanaProxyInstance: proxy-test
+tests:
+  # In "from", a namespace and a pod selector of one entry must both match. A pod
+  # selector alone means the namespace of the policy.
+  - it: grafana_accepts_only_its_proxy_and_its_namespace
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: NetworkPolicy
+      - isAPIVersion:
+          of: networking.k8s.io/v1
+      - equal:
+          path: metadata.namespace
+          value: monitoring-test
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: grafana
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: portal-test
+                    podSelector:
+                      matchLabels:
+                        app.kubernetes.io/instance: proxy-test
+                  - podSelector: {}
+                ports:
+                  - protocol: TCP
+                    port: 3000
+
+  - it: refuses an empty proxy instance, whose selector would match nothing
+    set:
+      callers.grafanaProxyInstance: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/callers/grafanaProxyInstance'"
+
+  - it: refuses an empty portal namespace
+    set:
+      callers.portalNamespace: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/callers/portalNamespace'"

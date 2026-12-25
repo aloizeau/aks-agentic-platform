@@ -1,7 +1,8 @@
 # What the gateway and the applications stand on. Order: Gateway API CRDs (which
 # cert-manager looks for only when it starts), then cert-manager and External
-# Secrets, then agentgateway. "wait" keeps the later resources from reaching the
-# cert-manager and External Secrets webhooks before they answer.
+# Secrets, then the monitoring (monitoring.tf), then agentgateway. "wait" keeps
+# the later resources from reaching the cert-manager and External Secrets webhooks
+# before they answer.
 resource "helm_release" "gateway_api_crds" {
   name      = "gateway-api-crds"
   namespace = "kube-system"
@@ -67,14 +68,17 @@ resource "helm_release" "agentgateway" {
   chart      = "agentgateway"
   version    = "v1.8.1"
 
-  # Monitoring needs the Prometheus Operator CRDs, which are not there yet.
+  # Its PodMonitor and ServiceMonitor need the CRDs that kps installs.
   values = [yamlencode({
-    monitoring = { enabled = false }
+    monitoring = { enabled = var.monitoring_enabled }
   })]
 
   wait             = true
   atomic           = true
   create_namespace = true
 
-  depends_on = [helm_release.agentgateway_crds]
+  depends_on = [
+    helm_release.agentgateway_crds,
+    helm_release.kps,
+  ]
 }

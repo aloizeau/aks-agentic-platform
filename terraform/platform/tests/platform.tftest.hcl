@@ -83,6 +83,10 @@ variables {
   agents                                = null
   agent_token_limit_per_hour            = null
   mcp_request_limit_per_user_per_minute = null
+
+  monitoring_enabled        = null
+  prometheus_retention_days = null
+  prometheus_storage_gb     = null
 }
 
 run "defaults" {
@@ -288,8 +292,8 @@ run "base_releases" {
     error_message = "The agentgateway controller must be v1.8.1, in agentgateway-system."
   }
   assert {
-    condition     = yamldecode(helm_release.agentgateway.values[0]).monitoring.enabled == false
-    error_message = "Monitoring needs the Prometheus Operator CRDs, which are not installed yet."
+    condition     = jsonencode(yamldecode(helm_release.agentgateway.values[0])) == jsonencode({ monitoring = { enabled = true } })
+    error_message = "agentgateway must publish its monitors: the kps release brings their CRDs."
   }
   assert {
     condition = alltrue([
@@ -2318,4 +2322,372 @@ run "redirect_url_is_the_kagent_host" {
     )
     error_message = "The redirect URL must be the one phase 1 registers on the portal application."
   }
+}
+
+# Phase 1 trusts the ServiceAccount monitoring/kps-grafana: the release name and
+# the namespace are imposed.
+run "kps_is_pinned_and_named" {
+  command = plan
+
+  assert {
+    condition = (
+      helm_release.kps[0].name == "kps" &&
+      helm_release.kps[0].namespace == "monitoring" &&
+      helm_release.kps[0].repository == "oci://ghcr.io/prometheus-community/charts" &&
+      helm_release.kps[0].chart == "kube-prometheus-stack" &&
+      helm_release.kps[0].version == "96.9.5" &&
+      helm_release.kps[0].wait == true &&
+      helm_release.kps[0].atomic == true &&
+      helm_release.kps[0].timeout == 600
+    )
+    error_message = "kps must be kube-prometheus-stack 96.9.5 from ghcr.io, atomic, in monitoring."
+  }
+  # No label: this namespace must never attach a route to the public Gateway.
+  assert {
+    condition = (
+      kubernetes_namespace_v1.monitoring[0].metadata[0].name == "monitoring" &&
+      try(length(kubernetes_namespace_v1.monitoring[0].metadata[0].labels), 0) == 0
+    )
+    error_message = "The monitoring namespace must exist, closed to the public Gateway."
+  }
+  assert {
+    condition = (
+      helm_release.monitoring_support[0].name == "monitoring-support" &&
+      helm_release.monitoring_support[0].namespace == "monitoring" &&
+      helm_release.monitoring_support[0].repository == null &&
+      endswith(helm_release.monitoring_support[0].chart, "/charts/monitoring-support") &&
+      helm_release.monitoring_support[0].version == yamldecode(file("${helm_release.monitoring_support[0].chart}/Chart.yaml")).version &&
+      helm_release.monitoring_support[0].wait == true &&
+      helm_release.monitoring_support[0].atomic == true
+    )
+    error_message = "monitoring-support must install the local chart, at its version, in monitoring."
+  }
+  assert {
+    condition = jsonencode(yamldecode(helm_release.monitoring_support[0].values[0])) == jsonencode({
+      callers = {
+        portalNamespace      = "portal"
+        grafanaProxyInstance = "oauth2-proxy-grafana"
+      }
+    })
+    error_message = "Only the oauth2-proxy of Grafana, in portal, may reach Grafana from outside its namespace."
+  }
+  assert {
+    condition     = output.monitoring_enabled == true
+    error_message = "The scripts read monitoring_enabled to know what to check."
+  }
+}
+
+# A plan does not show depends_on: read it in the body of the resources.
+run "kps_precedes_agentgateway" {
+  command = plan
+
+  assert {
+    condition = (
+      helm_release.kps[0].name == "kps" &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"agentgateway\" {", file("base.tf"))[1])[0], "helm_release.kps,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"agentgateway\" {", file("base.tf"))[1])[0], "helm_release.agentgateway_crds,")
+    )
+    error_message = "agentgateway must be installed after kps, which brings the PodMonitor and ServiceMonitor CRDs."
+  }
+  assert {
+    condition = (
+      helm_release.kps[0].name == "kps" &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"kps\" {", file("monitoring.tf"))[1])[0], "helm_release.monitoring_support,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"kps\" {", file("monitoring.tf"))[1])[0], "kubernetes_namespace_v1.monitoring,") &&
+      alltrue([
+        for dependency in ["helm_release.cert_manager,", "helm_release.external_secrets,", "kubernetes_namespace_v1.monitoring,"] :
+        strcontains(split("\n}\n", split("resource \"helm_release\" \"monitoring_support\" {", file("monitoring.tf"))[1])[0], dependency)
+      ])
+    )
+    error_message = "Order: cert-manager and External Secrets, monitoring-support (the network policy), then kps."
+  }
+}
+
+run "aks_unreachable_exporters_are_off" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for component in ["alertmanager", "kubeControllerManager", "kubeScheduler", "kubeEtcd", "kubeProxy"] :
+      yamldecode(helm_release.kps[0].values[0])[component].enabled == false
+    ])
+    error_message = "AKS hides its control plane and Cilium replaces kube-proxy; no recipient is defined for alerts."
+  }
+  assert {
+    condition     = yamldecode(helm_release.kps[0].values[0]).grafana.testFramework.enabled == false
+    error_message = "The test pod of the Grafana chart must stay out of the release."
+  }
+  # Its image has no pinned version.
+  assert {
+    condition     = !can(yamldecode(helm_release.kps[0].values[0]).crds)
+    error_message = "The CRD upgrade Job must stay off, its default."
+  }
+}
+
+# Left alone, the chart selects only the monitors that carry its release label:
+# that of agentgateway would be ignored without a word.
+run "prometheus_selects_every_monitor" {
+  command = plan
+
+  assert {
+    condition = jsonencode(yamldecode(helm_release.kps[0].values[0]).prometheus) == jsonencode({
+      prometheusSpec = {
+        podMonitorSelectorNilUsesHelmValues     = false
+        serviceMonitorSelectorNilUsesHelmValues = false
+        ruleSelectorNilUsesHelmValues           = false
+        probeSelectorNilUsesHelmValues          = false
+        scrapeConfigSelectorNilUsesHelmValues   = false
+
+        retention = "15d"
+        storageSpec = {
+          volumeClaimTemplate = {
+            spec = {
+              accessModes = ["ReadWriteOnce"]
+              resources   = { requests = { storage = "20Gi" } }
+            }
+          }
+        }
+        resources = {
+          requests = { cpu = "200m", memory = "1Gi" }
+          limits   = { memory = "2Gi" }
+        }
+      }
+    })
+    error_message = "Prometheus must read every monitor and keep 15 days on a 20 GiB volume."
+  }
+}
+
+run "prometheus_storage_follows_the_variables" {
+  command = plan
+
+  variables {
+    prometheus_retention_days = 90
+    prometheus_storage_gb     = 200
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.kps[0].values[0]).prometheus.prometheusSpec.retention == "90d" &&
+      yamldecode(helm_release.kps[0].values[0]).prometheus.prometheusSpec.storageSpec.volumeClaimTemplate.spec.resources.requests.storage == "200Gi"
+    )
+    error_message = "Retention and volume must follow their variables, up to their upper bounds."
+  }
+}
+
+# The chart sets no request at all.
+run "monitoring_pods_have_requests" {
+  command = plan
+
+  assert {
+    condition = (
+      jsonencode(yamldecode(helm_release.kps[0].values[0]).grafana.resources) == jsonencode({ requests = { cpu = "100m", memory = "256Mi" } }) &&
+      jsonencode(yamldecode(helm_release.kps[0].values[0]).prometheusOperator.resources) == jsonencode({ requests = { cpu = "50m", memory = "128Mi" } }) &&
+      jsonencode(yamldecode(helm_release.kps[0].values[0])["kube-state-metrics"].resources) == jsonencode({ requests = { cpu = "50m", memory = "128Mi" } }) &&
+      jsonencode(yamldecode(helm_release.kps[0].values[0])["prometheus-node-exporter"].resources) == jsonencode({ requests = { cpu = "50m", memory = "64Mi" } })
+    )
+    error_message = "Every component must reserve its share of the system pool."
+  }
+  assert {
+    condition = alltrue([
+      for resources in [
+        yamldecode(helm_release.kps[0].values[0]).grafana.sidecar.resources,
+        yamldecode(helm_release.kps[0].values[0]).prometheusOperator.prometheusConfigReloader.resources,
+        yamldecode(helm_release.kps[0].values[0]).prometheusOperator.admissionWebhooks.patch.resources,
+      ] : length(resources.requests.cpu) > 0 && length(resources.requests.memory) > 0
+    ])
+    error_message = "The sidecars and the two webhook Jobs need requests too."
+  }
+}
+
+# Without a public host there is no proxy in front of Grafana: auth.proxy would
+# let anyone who reaches the port pick an identity.
+run "grafana_proxy_auth_only_with_public_host" {
+  command = plan
+
+  assert {
+    condition = (
+      length(helm_release.kps[0].values) == 1 &&
+      !can(yamldecode(helm_release.kps[0].values[0]).grafana["grafana.ini"]) &&
+      !strcontains(helm_release.kps[0].values[0], "auth.proxy")
+    )
+    error_message = "Without a public host Grafana must keep its own sign-in."
+  }
+}
+
+run "grafana_trusts_its_proxy_with_a_public_host" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        public_hosts         = { chat = "agents.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(helm_release.kps[0].values) == 2 &&
+      jsonencode(yamldecode(helm_release.kps[0].values[1])) == jsonencode({
+        grafana = {
+          "grafana.ini" = {
+            server       = { root_url = "https://grafana.example.org" }
+            auth         = { disable_login_form = true, disable_signout_menu = true }
+            "auth.basic" = { enabled = false }
+            "auth.proxy" = {
+              enabled         = true
+              header_name     = "X-Forwarded-Preferred-Username"
+              header_property = "username"
+              auto_sign_up    = true
+            }
+            users = { auto_assign_org_role = "Viewer" }
+          }
+        }
+      })
+    )
+    error_message = "With a public host Grafana must take the user from its proxy, as Viewer, and offer no other sign-in."
+  }
+  assert {
+    condition     = local.grafana_host == "grafana.example.org" && local.registry_host == "registry.example.org"
+    error_message = "The hosts of Grafana and of the registry are those of phase 1."
+  }
+}
+
+# The sidecars reload Grafana with its admin password, which auth.basic = false
+# makes useless. The data sources are then read once, before Grafana starts: with
+# the default watch method that init container would never end.
+run "grafana_sidecars_do_not_need_basic_auth" {
+  command = plan
+
+  assert {
+    condition = (
+      jsonencode(yamldecode(helm_release.kps[0].values[0]).grafana.sidecar.datasources) == jsonencode({
+        skipReload      = true
+        initDatasources = true
+        watchMethod     = "LIST"
+      }) &&
+      jsonencode(yamldecode(helm_release.kps[0].values[0]).grafana.sidecar.dashboards) == jsonencode({
+        skipReload       = true
+        folderAnnotation = "grafana_folder"
+        provider         = { foldersFromFilesStructure = true }
+      })
+    )
+    error_message = "The sidecars must not call the Grafana API, and the data sources must be listed once at start."
+  }
+}
+
+# With a public host too: the switch wins over it.
+run "nothing_from_monitoring_when_disabled" {
+  command = plan
+
+  variables {
+    monitoring_enabled = false
+  }
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        public_hosts         = { chat = "agents.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.monitoring) == 0 &&
+      length(helm_release.monitoring_support) == 0 &&
+      length(helm_release.kps) == 0
+    )
+    error_message = "With monitoring_enabled = false nothing of monitoring.tf may exist."
+  }
+  assert {
+    condition = (
+      length(helm_release.agentgateway.values) == 1 &&
+      helm_release.agentgateway.values[0] == yamlencode({ monitoring = { enabled = false } })
+    )
+    error_message = "Without the CRDs of kps, agentgateway must not render its monitors."
+  }
+  assert {
+    condition     = output.monitoring_enabled == false
+    error_message = "The scripts must know that there is nothing to check."
+  }
+}
+
+run "monitoring_limits_are_bounded" {
+  command = plan
+
+  variables {
+    prometheus_retention_days = 0
+    prometheus_storage_gb     = 4
+  }
+
+  expect_failures = [var.prometheus_retention_days, var.prometheus_storage_gb]
+}
+
+run "monitoring_limits_are_bounded_on_the_other_side" {
+  command = plan
+
+  variables {
+    prometheus_retention_days = 91
+    prometheus_storage_gb     = 201
+  }
+
+  expect_failures = [var.prometheus_retention_days, var.prometheus_storage_gb]
+}
+
+run "monitoring_limits_are_integers" {
+  command = plan
+
+  variables {
+    prometheus_retention_days = 1.5
+    prometheus_storage_gb     = 20.5
+  }
+
+  expect_failures = [var.prometheus_retention_days, var.prometheus_storage_gb]
 }

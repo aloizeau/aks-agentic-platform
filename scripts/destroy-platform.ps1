@@ -47,6 +47,11 @@ try {
         Write-Information 'Attention : le volume rustfs-data (snapshots des agents) et les autorités de certification disparaissent avec la plateforme.' -InformationAction Continue
     }
 
+    # The volume goes with the namespace, which Terraform manages.
+    if (($changes | ForEach-Object Address) -match 'helm_release\.kps|kubernetes_namespace_v1\.monitoring') {
+        Write-Information "Attention : le volume de Prometheus (historique d'usage et de coût) disparaît avec la plateforme." -InformationAction Continue
+    }
+
     if (-not $PSCmdlet.ShouldProcess("cluster $cluster (abonnement $($account.Name))", "Détruire les $($changes.Count) ressources de la plateforme")) {
         return
     }
