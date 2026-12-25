@@ -153,7 +153,7 @@ kubectl -n agentgateway-system annotate externalsecret scaleway-api-key "force-s
 
 KAITO, an AKS add-on that the Azure foundation installs, serves Phi-4-mini on one `Standard_NV36ads_A10_v5` node. The node exists only between `gpu-start.ps1` and `gpu-stop.ps1`. It runs Ubuntu, not Azure Linux like the others: the driver of its A10 card does not support Azure Linux.
 
-**No other script starts the GPU**, and nothing turns it off by itself.
+**`gpu-start.ps1` is the only script that creates that node**, and nothing turns it off by itself. `deploy-platform.ps1` refuses to create the local model, and to change it while the GPU is on. One case escapes both: a GPU left on when the cluster was stopped comes back with it.
 
 ### Start
 
@@ -165,7 +165,7 @@ The platform must be deployed and the cluster running. Run `deploy-platform.ps1`
 ./scripts/Test-Platform.ps1 -SubscriptionId <subscription-id>       # calls the local model too
 ```
 
-The script checks that the region offers the VM size to your subscription and that both quotas are enough, shows the plan, then asks, with the VM size in the question. It refuses a plan that destroys anything. It then waits up to 45 minutes for the model: Microsoft gives up to 10 minutes for the node and 20 for the model. In the meantime, callers get a plain HTTP 503, such as `dns resolution failed`.
+The script checks that the region offers the VM size to your subscription and that both quotas are enough, shows the plan, then asks, with the VM size in the question. It refuses a plan that destroys anything. It then waits up to 45 minutes for the model: Microsoft gives up to 10 minutes for the node and 20 for the model. In the meantime, callers should get a plain HTTP 503, such as `dns resolution failed`: this was read in the sources of agentgateway, not observed.
 
 **If the script times out or fails during the apply, the node may exist, and it is billed.** Run `gpu-start.ps1` again to wait longer, or `gpu-stop.ps1`.
 
@@ -177,7 +177,7 @@ The script checks that the region offers the VM size to your subscription and th
 
 It removes the model, then waits until the cluster has no KAITO `Workspace` and no `NodeClaim` left, and Azure no GPU node pool. It deletes itself a pool that is still there after 15 minutes. **It succeeds only when all three are gone.** Any other end means that the GPU may still be billed: the message says what is left and what to run.
 
-It refuses a plan that destroys anything else, and a plan that creates anything, which means that the platform state is empty or incomplete. After the refusal, check the node pools with the command below.
+It refuses a plan that destroys anything else, and a plan that creates anything: see [If the GPU does not turn off](#if-the-gpu-does-not-turn-off). **It does apply the other pending updates**, those that change a resource in place: read the plan before you confirm.
 
 While the GPU is off, the model stays in the list of LibreChat. The gateway answers HTTP 503 with the code `local_model_stopped` and the message "Le modèle local est arrêté. Lancez gpu-start.ps1.". No other model answers in its place. These answers count in the request limit of the user.
 
@@ -197,20 +197,59 @@ To check that nothing is left, run `gpu-stop.ps1` again, which is safe, or list 
 az aks nodepool list --resource-group rg-<prefix> --cluster-name aks-<prefix> --query "[].{name:name, size:vmSize}" --output table
 ```
 
-The node is billed in `rg-<prefix>-nodes`, which the [budget](#budget) covers. The budget warns, it stops nothing.
+The node is billed in `rg-<prefix>-nodes`. The [budget](#budget) covers that group and is the only cost alert, but it is off by default (`budget = null`), its figures lag behind the actual spend, and it stops nothing.
 
 The other scripts look at the GPU too:
 
 - `stop.ps1` runs `gpu-stop.ps1` first, and does not stop the cluster if a GPU node remains. If the cluster is already stopped, it only warns.
 - `start.ps1` never turns the GPU on, but warns if a GPU node pool comes back with the cluster.
-- `deploy-platform.ps1` refuses a plan that would create the local model, even with `-AllowDestroy`. If the GPU is already on, it applies and reminds you of the billing.
+- `deploy-platform.ps1` refuses a plan that creates, changes or replaces the release of the local model, even with `-AllowDestroy`. If the GPU is on and the plan leaves that release alone, it applies and reminds you of the billing.
 - `destroy-platform.ps1` refuses while the GPU is on, or if it cannot read the node pools.
 
 ### Change the model or the VM size
 
-**Run `gpu-stop.ps1` first.** KAITO does not change the preset or the VM size of a model that runs: the update fails and is rolled back. A new `kaito_model.name` with the GPU on asks for a second node before the first one is gone. After the change, run `deploy-platform.ps1`, then `gpu-start.ps1`.
+**Run `gpu-stop.ps1` before you edit the variables.** KAITO does not change the preset or the VM size of a model that runs, and a new `kaito_model.name` with the GPU on asks for a second node before the first one is gone. `deploy-platform.ps1` refuses these changes while the GPU is on, as well as a new version of the chart `local-model`. **`gpu-start.ps1` does not**: do not run it again after such a change without `gpu-stop.ps1`. After the change, run `deploy-platform.ps1`, then `gpu-start.ps1`.
 
 `max_model_len` is the longest context in tokens. By default, KAITO measures what fits when the model starts.
+
+### If the GPU does not turn off
+
+**`gpu-stop.ps1` cannot read what is left in the cluster.** It then fails after 15 minutes, and running it again may not help. Remove the node by hand, **in this order**: if the pool goes first, KAITO creates it again for its `Workspace`.
+
+1. Delete the `Workspace`, if there is one:
+
+   ```powershell
+   az aks get-credentials --resource-group rg-<prefix> --name aks-<prefix> --admin
+   kubectl get workspaces.kaito.sh --all-namespaces
+   kubectl delete workspaces.kaito.sh <name> -n <namespace>
+   ```
+
+2. Check the `NodeClaim` objects. KAITO should delete them after the `Workspace`: give it a few minutes.
+
+   ```powershell
+   kubectl get nodeclaims.karpenter.sh
+   ```
+
+3. **Only once no `Workspace` is left**, delete each pool whose labels contain `kaito.sh/workspace`:
+
+   ```powershell
+   az aks nodepool list --resource-group rg-<prefix> --cluster-name aks-<prefix> --query "[].{name:name, labels:nodeLabels}"
+   az aks nodepool delete --resource-group rg-<prefix> --cluster-name aks-<prefix> --name <pool>
+   ```
+
+4. List the pools again: as long as a GPU pool is there, it is billed. Once it is gone and `terraform/platform/gpu.auto.tfvars` contains `gpu_enabled = false`, `stop.ps1` and `destroy-platform.ps1` no longer refuse.
+
+**`gpu-stop.ps1` refuses because the plan creates something else**, for example after `registry_enabled` was turned on. The GPU stays as it was. Run `deploy-platform.ps1` first, then `gpu-stop.ps1`. If `deploy-platform.ps1` refuses too, because the local model has changed as well, write `gpu_enabled = false` in `terraform/platform/gpu.auto.tfvars`, run `deploy-platform.ps1 -AllowDestroy`, which removes the local model, then `gpu-stop.ps1`, which checks that its node is gone. If the state is really empty while the platform exists, write `gpu_enabled = false` too, and look for a pool with the commands above.
+
+**`kaito_model = null` was set with the GPU on.** `deploy-platform.ps1` fails, and `gpu-stop.ps1` refuses to destroy the namespace `local-model`, in which KAITO still has work to do. Put the previous value of `kaito_model` back, and remove `local_model` if you added it. Run `gpu-stop.ps1`, then set `kaito_model = null` again and run `deploy-platform.ps1 -AllowDestroy`.
+
+**`gpu-start.ps1` fails with `cannot re-use a name that is still in use`.** An earlier run was killed during the apply, and left a Helm release that Terraform does not know. First make sure that no node is left: run `gpu-stop.ps1`, or follow the steps above. Then delete the record of that release, and start again:
+
+```powershell
+kubectl -n local-model delete secret -l owner=helm,name=local-model
+```
+
+None of this has been tried on a cluster.
 
 ### If the node is never created
 
@@ -307,7 +346,7 @@ Prometheus does not collect the metrics of agentregistry, the kagent controller 
 
 ## Registry
 
-With `registry_enabled` (on by default), [agentregistry](https://github.com/agentregistry-dev/agentregistry) is a catalogue to browse. A Job of the cluster fills it with the agents of `agents` and the MCP server of kagent. The models are not in it, because agentregistry accepts only the provider `bedrock` for them. Without kagent, the catalogue is empty.
+With `registry_enabled` (on by default), [agentregistry](https://github.com/agentregistry-dev/agentregistry) is a catalogue to browse. A Job of the cluster fills it with the agents of `agents` and the MCP server of kagent. The models are not in it, because agentregistry accepts only the provider `bedrock` for them. Without kagent, the catalogue of a first installation is empty; entries written earlier stay.
 
 With `public_exposure`, open `https://registry.<subdomain>.<zone>` and sign in with Entra ID. **It is read-only from there**: agentregistry signs nobody in, so the public route accepts only `GET` and `HEAD`. The buttons that add an entry should fail. Signed-in users can also read `/metrics` and `/docs` on this host.
 
@@ -627,7 +666,7 @@ This deletes nothing: Terraform only forgets the objects. If the cluster still e
 | `bootstrap-state.ps1` | Creates the state storage account in `rg-<prefix>-tfstate` and writes the git-ignored `backend.hcl` of both roots and `terraform/platform/state.auto.tfvars` | `-Prefix`, `-Location`, `-WhatIf` |
 | `preflight.ps1` | Checks tools, resource providers, Kubernetes version, vCPU, GPU and model quotas, Cloudflare token, and that this workstation reaches the chart and image registries and `github.com`; changes nothing | `-Prefix`, `-Location`, `-AiLocation` |
 | `deploy.ps1` | Plans and applies the Azure foundation; refuses to destroy or replace anything without `-AllowDestroy` | `-Prefix`, `-AllowDestroy`, `-WhatIf` |
-| `deploy-platform.ps1` | Plans and applies the cluster platform; same rule for `-AllowDestroy`, and refuses any change to an Azure resource and any plan that would create the GPU node | `-Prefix`, `-AllowDestroy`, `-WhatIf` |
+| `deploy-platform.ps1` | Plans and applies the cluster platform; same rule for `-AllowDestroy`, and refuses any change to an Azure resource and any plan that creates, changes or replaces the release of the local model | `-Prefix`, `-AllowDestroy`, `-WhatIf` |
 | `Test-Platform.ps1` | Checks the internal gateway and Prometheus through a port-forward, the agents and models that are published, and the public addresses of Grafana and the registry; changes nothing | `-Prefix` |
 | `gpu-start.ps1` | Checks offer and quotas, creates the GPU node, **billed by the hour**, and waits until the model answers | `-Prefix`, `-WhatIf` |
 | `gpu-stop.ps1` | Removes the local model, and succeeds only once no GPU node is left | `-Prefix`, `-WhatIf` |
@@ -638,7 +677,7 @@ This deletes nothing: Terraform only forgets the objects. If the cluster still e
 
 `-SubscriptionId` is mandatory and must match the current `az` subscription. `-Prefix` defaults to `agtevt`: pass it if you changed `name_prefix`. The five platform scripts (`deploy-platform.ps1`, `Test-Platform.ps1`, `gpu-start.ps1`, `gpu-stop.ps1`, `destroy-platform.ps1`) read the target cluster from the Azure state, refuse a `-Prefix` that does not match it, and stop if the cluster is not running. `bootstrap-state.ps1` and `preflight.ps1` also take `-Location` (default `francecentral`), and `preflight.ps1` takes `-AiLocation` (default `swedencentral`): pass them if you changed `location` or `ai_location`, which `preflight.ps1` does not read from `terraform.tfvars`. `destroy.ps1` needs the cluster and the database to be running. Whether `deploy.ps1` plans cleanly while AKS or PostgreSQL is stopped is unverified: if the plan fails on refresh, run `scripts/start.ps1` first.
 
-The checks of the registries and of `github.com` in `preflight.ps1` only warn. They run from the workstation, while the cluster downloads the images and the binary itself: they detect a host that is down or blocked on your network, nothing more. `registry.k8s.io`, from which the monitoring takes an image, is not tested.
+The checks of the registries and of `github.com` in `preflight.ps1` only warn. They run from the workstation, while the cluster downloads the images and the binary itself: they detect a host that is down or blocked on your network, nothing more.
 
 ## Costs
 
@@ -657,7 +696,7 @@ No price is given here. Estimate with the [Azure pricing calculator](https://azu
 
 **Azure restarts a stopped PostgreSQL server by itself after 7 days**, and its billing resumes. Run `stop.ps1` again.
 
-**GPU**: the KAITO add-on is free. The GPU node is billed by the hour from its creation until `gpu-stop.ps1` succeeds, with or without calls: see [What is billed, and when](#what-is-billed-and-when). Look up the price of its VM size, `Standard_NV36ads_A10_v5`, in your region before the first start.
+**GPU**: the KAITO add-on is free. The GPU node is billed by the hour from its creation until `gpu-stop.ps1` succeeds, with or without calls: see [What is billed, and when](#what-is-billed-and-when). Look up the price of its VM size, `Standard_NV36ads_A10_v5`, in your region before the first start. No cost alert covers it until you set a [budget](#budget).
 
 **Spike**: the separate spike cluster costs about 0.37 USD per hour until you delete it (see [spike/README.md](spike/README.md)).
 
@@ -673,7 +712,7 @@ Alerts are e-mails at 50 % and 80 % of actual spend and 100 % of forecast. **It 
 - **The tokens of an agent count on the agent, not on the user who calls it**, and all its callers share its limit. The limit relies on a name written in the settings of the agent: an agent can use the quota of another one, see [SECURITY.md](SECURITY.md#agents). Agents have no request limit.
 - **About two agents can be awake at the same time**: there is one worker pod, limited to 2 vCPUs and 2 GiB, and each running agent takes up to 1 vCPU and 1 GiB. This is computed from the settings, not measured.
 - **The certificate authorities of Agent Substrate expire 365 days after the first deployment, and nothing renews them.** The agents stop working then. To replace them, see [charts/README.md](charts/README.md#replace-the-certificate-authorities).
-- **Only the local model has a message of its own when it is stopped.** When another model cannot be reached, and while the local model starts, callers get HTTP 503 with a short plain text such as `dns resolution failed` or `connection refused`.
+- **Only the local model has a message of its own when it is stopped.** When another model cannot be reached, and while the local model starts, callers should get HTTP 503 with a short plain text such as `dns resolution failed` or `connection refused` (read in the sources of agentgateway, not observed).
 - **LibreChat requires at least one published model, and the stopped local model counts.** With every Foundry deployment disabled, the plan passes and LibreChat offers only a model that does not answer.
 - **The catalogue of the registry never deletes an entry**, and its server runs as a single pod: see [Registry](#registry) and [Upgrade agentregistry](#upgrade-agentregistry).
 - **`model_prices` goes by the name the provider returns first**, then by the name sent to it, which is the Foundry deployment name. For a model that the built-in catalog already prices, use the name Azure returns. The rates you leave out, and the higher rates of long contexts, stay those of the catalog.
@@ -749,7 +788,7 @@ The three lines of `Test-Platform.ps1` about agents have only run against simula
 What was tried outside a cluster:
 
 - the labels `model` and `family`, the prices and the message of the stopped model, on the agentgateway 1.8.1 program with a local configuration. The way through the Kubernetes controller was not;
-- both dashboards, in Grafana 13.4.1 with Prometheus 3.17.0 and test traffic. The metrics of the local model were invented for that test;
+- both dashboards, in Grafana 13.4.1 with Prometheus 3.17.0 and test traffic. The metrics of the local model were invented for that test, the values of the labels `gateway` and `route` were written by hand, and the files were given to Grafana directly: its sidecar has never run;
 - the trust Grafana puts in its proxy, on the same version: without the header, 401; with the name `admin`, a plain `Viewer`;
 - the agentregistry 0.5.0 server, built from its sources without its UI, on a local PostgreSQL 16, with the SQL, the connection string and the catalogue of this repository;
 - the scripts, against simulated `az`, `kubectl` and `terraform` only.
@@ -766,13 +805,17 @@ In the order of the risk:
 | 6 | The first start of agentregistry: it has 10 seconds to connect and migrate, on a small server that may be cold. Then its behaviour at 10 connections | `kubectl -n agentregistry get pods` shows no restart. `too many connections for role "agentregistry"` in `kubectl -n agentregistry logs deployment/agentregistry` |
 | 7 | The registry UI behind a route that takes only `GET` and `HEAD` | Browse the catalogue at `https://registry.<subdomain>.<zone>`, then try to add an entry |
 | 8 | Grafana: its start with the data source written by an init container, the sign-in through oauth2-proxy, and what the page does when the 55-minute session ends | Open a dashboard, then leave it open for an hour |
-| 9 | The network policies of Grafana, the registry and the local model | From a pod of another namespace, `http://kps-grafana.monitoring`, `http://agentregistry.agentregistry:12121` and, with the GPU on, `http://phi-4-mini.local-model` must time out |
+| 9 | That Cilium enforces the network policies of Grafana, Prometheus, the registry and the local model, and lets the expected callers through. The labels of the pods of Prometheus come from the sources of its operator | From a pod of another namespace, `http://kps-grafana.monitoring`, `http://kps-kube-prometheus-stack-prometheus.monitoring:9090`, `http://agentregistry.agentregistry:12121` and, with the GPU on, `http://phi-4-mini.local-model` must time out. The dashboards must show figures: otherwise, Grafana may be cut off from Prometheus |
 | 10 | Room on the three nodes: the requests of the monitoring are estimates | `kubectl top nodes`, `kubectl get pods -A --field-selector status.phase=Pending` |
 | 11 | Turning on the metrics of agentgateway on an existing cluster: whether its proxies restart | `kubectl -n agentgateway-system get pods` during stage 2 |
 | 12 | Two more Let's Encrypt certificates on the public gateway | `kubectl get certificate -n agentgateway-system` |
 | 13 | Stop and start of the cluster after a GPU session | `stop.ps1`, `start.ps1`, then `Test-Platform.ps1` |
 | 14 | Whether the disk of Prometheus is really deleted with its volume | The commands of [Destroy](#destroy) |
 | 15 | The metrics of the local model, and whether a given `max_model_len` fits on the A10 | Dashboard "Usage et coût", row "Modèle local", with the GPU on |
+| 16 | **The label `kaito.sh/workspace` on the real GPU node pool.** The scripts know the pool by it alone: under another label, they would say that there is no GPU while one is billed | With the GPU on, `az aks nodepool list --resource-group rg-<prefix> --cluster-name aks-<prefix> --query "[].{name:name, labels:nodeLabels}"` |
+| 17 | Whether the managed add-on serves the kinds `workspaces.kaito.sh` and `nodeclaims.karpenter.sh`, and lets the administrator read them. Otherwise `gpu-stop.ps1` cannot conclude: [If the GPU does not turn off](#if-the-gpu-does-not-turn-off) | `kubectl get workspaces.kaito.sh --all-namespaces` and `kubectl get nodeclaims.karpenter.sh` answer without an error, even with the GPU off |
+| 18 | The dashboards loaded by the sidecar of Grafana, and the values of the labels `gateway` and `route` that their queries expect | Both dashboards are in the folder `Plateforme`, and show figures after a few calls |
+| 19 | The start of agentregistry in the cluster without its cluster role (`rbac.enabled = false`) | `kubectl -n agentregistry get pods` shows it running, and `kubectl -n agentregistry logs deployment/agentregistry` no refused permission (`forbidden`) |
 
 ## Pinned versions
 

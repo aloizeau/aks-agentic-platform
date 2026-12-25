@@ -137,7 +137,7 @@ Il remplace le dépôt de Genève (`agentic-ai-azure-and-beyond-geneve-2026`) po
 
 Ordre des releases Helm, chacune épinglée :
 
-1. cert-manager, External Secrets Operator, chart local `monitoring-support` (NetworkPolicy de Grafana), kube-prometheus-stack (release `kps`), chart local `dashboards`.
+1. cert-manager, External Secrets Operator, chart local `monitoring-support` (NetworkPolicies de Grafana et de Prometheus), kube-prometheus-stack (release `kps`), chart local `dashboards`.
 2. CRD Gateway API (chart local), `agentgateway-crds`, `agentgateway`.
 3. Chart local `gateway` : Gateway interne (écouteur modèles + MCP), backend et route MCP vers kagent (`/mcp`), Gateway publique (80/443), `AgentgatewayParameters` (Workload Identity, catalogue de prix), policies, `ClusterIssuer`.
 4. Chart local `models` : un `AgentgatewayModel` par modèle.
@@ -189,15 +189,15 @@ Le catalogue contient les agents de `var.agents` et le serveur MCP de kagent, pa
 | `kagent.events.shift-cloud.io` | oauth2-proxy → interface kagent | Entra, mode `trusted-proxy`, jeton d'identité transmis, session de 55 minutes |
 | `registry.events.shift-cloud.io` | oauth2-proxy → agentregistry | Entra, route limitée à `GET` et `HEAD` ; seul un Job du cluster écrit le catalogue |
 
-NetworkPolicies : Grafana n'accepte que son oauth2-proxy et Prometheus ; agentregistry, que son oauth2-proxy et le Job du catalogue ; le modèle local, que la gateway interne et le namespace `monitoring`. Prometheus n'en a pas : tout pod du cluster peut le lire. L'interface kagent n'accepte que le namespace `portal` ; le contrôleur, que l'interface, la gateway interne et le proxy de sortie de Substrate ; le serveur d'outils, que le contrôleur et ce proxy. Les applications Entra exigent une affectation d'utilisateur.
+NetworkPolicies : Grafana n'accepte que son oauth2-proxy et Prometheus ; agentregistry, que son oauth2-proxy et le Job du catalogue ; Prometheus, que Grafana ; le modèle local, que la gateway interne et Prometheus. L'interface kagent n'accepte que son oauth2-proxy, et non tout le namespace `portal` ; le contrôleur, que l'interface, la gateway interne et le proxy de sortie de Substrate ; le serveur d'outils, que le contrôleur et ce proxy. Les applications Entra exigent une affectation d'utilisateur.
 
 ### GPU à la demande et arrêt
 
 - `gpu_enabled` et `gpu_instance_type` sont des variables de `terraform/platform/`, pas de la phase 1. Les scripts GPU écrivent `gpu_enabled` dans `terraform/platform/gpu.auto.tfvars`, ignoré par git, et lui rendent son contenu si rien n'a changé.
-- `gpu-start.ps1` : contrôle l'offre et les quotas, passe `gpu_enabled` à `true`, demande confirmation en nommant la taille de VM, applique ; attend que le modèle soit prêt, 45 minutes au plus. C'est le seul script qui crée le nœud GPU.
-- `gpu-stop.ps1` : supprime le Workspace, attend que KAITO supprime le pool, le supprime lui-même après 15 minutes. Il ne réussit que s'il ne reste ni Workspace, ni NodeClaim, ni pool GPU ; sinon il prévient que le GPU est peut-être encore facturé. Il refuse un plan qui crée quoi que ce soit, ou qui détruit autre chose que le modèle local.
+- `gpu-start.ps1` : contrôle l'offre et les quotas, passe `gpu_enabled` à `true`, demande confirmation en nommant la taille de VM, applique ; attend que le modèle soit prêt, 45 minutes au plus. C'est le seul script qui crée le nœud GPU : `deploy-platform.ps1` refuse de créer la release du modèle local, et de la modifier.
+- `gpu-stop.ps1` : supprime le Workspace, attend que KAITO supprime le pool, le supprime lui-même après 15 minutes. Il ne réussit que s'il ne reste ni Workspace, ni NodeClaim, ni pool GPU ; sinon il prévient que le GPU est peut-être encore facturé. Il refuse un plan qui crée quoi que ce soit, ou qui détruit autre chose que le modèle local ; il applique les autres modifications en attente. Quand il ne peut pas conclure, il donne les commandes pour supprimer le nœud à la main, dans l'ordre.
 - `stop.ps1` : arrêt du GPU, puis `az aks stop` et arrêt de PostgreSQL. `start.ps1` : l'inverse, sans jamais allumer le GPU ; il prévient si un nœud GPU redémarre avec le cluster.
-- `deploy-platform.ps1` refuse un plan qui créerait le nœud GPU ; `destroy-platform.ps1` refuse tant que le GPU est allumé.
+- `deploy-platform.ps1` refuse un plan qui crée le nœud GPU. GPU allumé, il refuse aussi un plan qui modifie ou remplace la release du modèle local : un nouveau nom demanderait à KAITO un second nœud facturé, sans contrôle de quota, et les autres champs ne se changent pas. Il faut éteindre, déployer, rallumer. Un plan qui n'y touche pas passe, avec un rappel de la facturation. `destroy-platform.ps1` refuse tant que le GPU est allumé.
 - Repli si le pool GPU ne se crée pas : un pool créé par Terraform, que KAITO adopte. Il n'est pas écrit.
 - `preflight.ps1` : outils, quotas vCPU et GPU, offre de la taille GPU, quota et région des modèles GPT-6, disponibilité de 1.37, API `certificates.k8s.io/v1`.
 - `deploy.ps1`, `destroy.ps1`, `bootstrap-state.ps1` : repris de Genève et simplifiés.
@@ -206,6 +206,7 @@ NetworkPolicies : Grafana n'accepte que son oauth2-proxy et Prometheus ; agentre
 
 - Scrape des proxies agentgateway (PodMonitor du chart) et de vLLM. Pas de scrape du registre (son port de métriques est aussi son API d'écriture), de LibreChat (secret supplémentaire) ni du contrôleur kagent (métriques internes seulement, TLS et droits supplémentaires ; reporté).
 - Prometheus garde 15 jours sur un volume de 20 Gio, facturé même cluster arrêté : l'historique survit à `stop.ps1`. Il ne survit ni à `destroy-platform.ps1` ni à `monitoring_enabled = false` : le volume part avec son namespace, que Terraform gère. Le plan 4 annonçait le contraire pour la destruction.
+- Prometheus n'a pas d'authentification et porte l'usage de chaque utilisateur : une NetworkPolicy n'admet que Grafana. Le plan 4 le laissait ouvert à tout le cluster.
 - Alertmanager désactivé : aucun destinataire n'est défini. Les tableaux de bord ne changent que par git.
 - Les tableaux de bord donnent des ordres de grandeur, pas une facture : Prometheus ne compte pas la première valeur d'une nouvelle série, et le délai du premier jeton n'est mesuré que sur les réponses en continu.
 - Deux tableaux de bord Grafana refaits sur les métriques 1.8 : usage et coût par modèle, famille et utilisateur ; appels MCP et agents.

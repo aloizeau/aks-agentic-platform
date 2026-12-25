@@ -83,7 +83,7 @@ Grafana does not let anyone save these dashboards: change `files/*.json`, then t
 
 ### `local-model`
 
-Change it with the GPU off (`gpu-stop.ps1`), then turn the GPU on again: KAITO does not change the VM size nor the preset of a `Workspace` that exists, and the upgrade would be rolled back. The name of the ConfigMap carries the context length, because KAITO does not restart the model when only the content of the ConfigMap changes. Helm knows nothing about a `Workspace`: a successful release does not mean that the model answers, and `atomic` never removes a node that is slow to start.
+Change it with the GPU off (`gpu-stop.ps1`), then turn the GPU on again: KAITO does not change the VM size nor the preset of a `Workspace` that exists, and the upgrade would be rolled back. `deploy-platform.ps1` refuses it while the GPU is on, a new version included. The name of the ConfigMap carries the context length, because KAITO does not restart the model when only the content of the ConfigMap changes. Helm knows nothing about a `Workspace`: a successful release does not mean that the model answers, and `atomic` never removes a node that is slow to start.
 
 ### `portal`
 

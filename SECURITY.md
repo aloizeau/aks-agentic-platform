@@ -71,7 +71,7 @@ An agent calls the gateway with a token that Agent Substrate signs and renews, v
 kagent runs in `trusted-proxy` mode: it reads the user from the token of the request, and refuses an expired one, but **does not check its signature**. Whoever reaches its controller directly can pretend to be anyone. What protects it:
 
 - the internal gateway and oauth2-proxy, which check who the user is before they pass a request on;
-- a NetworkPolicy, which admits to the controller only the kagent UI, the internal gateway and the outbound proxy of Agent Substrate. Another one admits to the UI only its own oauth2-proxy, in the namespace `portal`. They are installed before kagent. They have never been tested on a cluster.
+- a NetworkPolicy, which admits to the controller only the kagent UI, the internal gateway and the outbound proxy of Agent Substrate. Another one admits to the UI only its own oauth2-proxy, known by the label `app.kubernetes.io/instance: oauth2-proxy-kagent` in the namespace `portal`: any pod created there with that label gets in. They are installed before kagent. They have never been tested on a cluster.
 
 `kubectl port-forward` is not subject to these policies: a cluster administrator can act as any user.
 
@@ -113,7 +113,7 @@ The agents run in shared worker pods, in gVisor sandboxes. These pods run as roo
 
 ### Grafana trusts its proxy
 
-With `public_exposure`, Grafana reads the user in the header `X-Forwarded-Preferred-Username` and checks nothing (`auth.proxy`): **whoever reaches its port 3000 directly chooses who they are.** Its only protection is a NetworkPolicy, installed before Grafana, which admits the oauth2-proxy of Grafana and Prometheus. `kubectl port-forward` is not subject to it.
+With `public_exposure`, Grafana reads the user in the header `X-Forwarded-Preferred-Username` and checks nothing (`auth.proxy`): **whoever reaches its port 3000 directly chooses who they are.** Its only protection is a NetworkPolicy, installed before Grafana, which admits the oauth2-proxy of Grafana and Prometheus. It knows that proxy by a label: whoever can create a pod in `portal` with the label `app.kubernetes.io/instance: oauth2-proxy-grafana` can choose who they are too. `kubectl port-forward` is not subject to it.
 
 An identity chosen this way gives little: every user is a `Viewer`, and Grafana does not create its built-in administrator, `admin`, so the header cannot name it. Without `public_exposure`, none of this applies: Grafana keeps its own sign-in.
 
@@ -129,7 +129,7 @@ Prometheus asks nobody for a password, and its metrics include the usage of each
 
 agentregistry has no authentication and no read-only mode: **whoever reaches its port can add, change and delete entries.** What protects it:
 
-- a NetworkPolicy, installed before the server, which admits only its oauth2-proxy and the Job that fills the catalogue. It knows that Job by a label, so whoever can create pods in `agentregistry` can write too;
+- a NetworkPolicy, installed before the server, which admits only its oauth2-proxy and the Job that fills the catalogue. It knows both by a label, so whoever can create pods in `agentregistry`, or a pod in `portal` with the label `app.kubernetes.io/instance: oauth2-proxy-registry`, can write too;
 - the public route, which accepts only `GET` and `HEAD`. The gateway answers 404 to any other method. `Test-Platform.ps1` checks it.
 
 Signed-in users can read everything the server publishes on this port, `/metrics` and `/docs` included. The same users and groups as LibreChat may sign in.
@@ -141,6 +141,8 @@ The PostgreSQL role of agentregistry owns nothing but its own content: it may co
 ## Local model
 
 The server of the local model asks nobody for a token. A NetworkPolicy admits to it only the internal gateway, which checks the token and the limits, and, with `monitoring_enabled`, Prometheus, because the metrics are on the same port. The model has no public address. Outbound traffic is not restricted: the pod downloads the weights from the Microsoft registry.
+
+Whoever can create a KAITO `Workspace` in the cluster can start a GPU node, billed by the hour, without going through the scripts. The only cost alert is the [budget](README.md#budget): it is off by default (`budget = null`), covers the resource group of the node, lags behind the actual spend, and stops nothing.
 
 ## Accepted exceptions
 
