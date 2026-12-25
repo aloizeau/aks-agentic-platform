@@ -55,3 +55,5 @@ if ((Get-ClusterPowerState -Prefix $Prefix) -ne 'Running') {
 Invoke-Az aks get-credentials --resource-group $resourceGroup --name $cluster --admin --overwrite-existing
 Invoke-Kubectl --context "$cluster-admin" wait --for=condition=Ready nodes --all --timeout=10m
 Write-Information 'Plateforme démarrée.' -InformationAction Continue
+# A paid node is never started on the way: it takes its own script.
+Write-Information "Le GPU du modèle local n'est pas concerné. Pour l'allumer : ./scripts/gpu-start.ps1 -SubscriptionId <SubscriptionId>" -InformationAction Continue

@@ -740,6 +740,10 @@ run "extra_models" {
     })
     error_message = "The chart must get the Scaleway model, the vault and the tenant, and no key."
   }
+  assert {
+    condition     = output.scaleway_published_name == "mistral-scaleway"
+    error_message = "Test-Platform.ps1 must know the published name of the Scaleway model."
+  }
 }
 
 run "other_aliases_follow_in_order" {
@@ -1705,6 +1709,10 @@ run "gateway_does_not_listen_for_grafana_without_monitoring" {
   assert {
     condition     = yamldecode(helm_release.gateway.values[0]).public.registryHost == "registry.example.org"
     error_message = "The listener of the registry does not depend on the monitoring."
+  }
+  assert {
+    condition     = output.grafana_host == null
+    error_message = "A Grafana that is not installed has no public host to check."
   }
 }
 
@@ -3482,6 +3490,10 @@ run "registry_route_is_read_only" {
     )
     error_message = "The network policy of the registry must let this very proxy and the catalogue Job in."
   }
+  assert {
+    condition     = output.registry_host == "registry.example.org" && output.grafana_host == "grafana.example.org"
+    error_message = "Test-Platform.ps1 must know the public hosts of the registry and of Grafana."
+  }
 }
 
 run "catalog_lists_every_agent" {
@@ -3590,6 +3602,10 @@ run "nothing_from_registry_when_disabled" {
     )
     error_message = "With registry_enabled = false nothing may be published for the registry."
   }
+  assert {
+    condition     = output.registry_host == null && output.grafana_host == "grafana.example.org"
+    error_message = "A registry that is not installed has no public host to check."
+  }
 }
 
 # -----------------------------------------------------------------------------
@@ -3649,6 +3665,10 @@ run "local_model_is_published_gpu_on_or_off" {
       for m in yamldecode(helm_release.gateway.values[0]).metrics.models : m if m.family == "local-gpu"
     ]) == jsonencode([{ name = "Phi-4-mini-local-gpu", family = "local-gpu" }])
     error_message = "The metrics must know the local model while the GPU is off."
+  }
+  assert {
+    condition     = output.scaleway_published_name == null && output.registry_host == null && output.grafana_host == null
+    error_message = "Without scaleway_model or public_hosts there is nothing more to check."
   }
 }
 

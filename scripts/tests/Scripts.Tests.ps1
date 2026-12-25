@@ -24,8 +24,41 @@
         Set-Variable -Name LASTEXITCODE -Scope Global -Value $Code -WhatIf:$false -Confirm:$false
     }
 
-    function ConvertTo-Plan([object[]]$Changes) {
-        @{ resource_changes = @($Changes) } | ConvertTo-Json -Depth 8 -Compress
+    function ConvertTo-Plan([object[]]$Changes, [hashtable]$Variables = @{}) {
+        $values = @{}
+        foreach ($name in $Variables.Keys) { $values[$name] = @{ value = $Variables[$name] } }
+        @{ resource_changes = @($Changes); variables = $values } | ConvertTo-Json -Depth 8 -Compress
+    }
+
+    # What turning the GPU on or off really plans: the release of the model, and
+    # the one of the models, which gains or loses the "stopped" answer.
+    function ConvertTo-GpuPlan([bool]$Enabled, [object[]]$Extra = @(), [string]$Size = 'Standard_NV36ads_A10_v5') {
+        $release = ConvertTo-Change 'helm_release' @($Enabled ? 'create' : 'delete') @{ name = 'local-model' } @{ name = 'local-model' }
+        $release.address = 'helm_release.local_model[0]'
+        $models = ConvertTo-Change 'helm_release' @('update') @{ name = 'models' } @{ name = 'models' }
+        $models.address = 'helm_release.models'
+        ConvertTo-Plan (@($release, $models) + $Extra) @{ gpu_enabled = $Enabled; gpu_instance_type = $Size }
+    }
+
+    # The platform root, configured, with its real variables.
+    function Initialize-FakePlatform {
+        $script:platformDir = Join-Path $terraformDir 'platform'
+        $script:gpuFlag = Join-Path $platformDir 'gpu.auto.tfvars'
+        New-Item -ItemType Directory -Path $platformDir -Force | Out-Null
+        foreach ($root in $terraformDir, $platformDir) { Set-Content -Path (Join-Path $root 'backend.hcl') -Value 'key = "x"' }
+        Copy-Item -Path (Join-Path $PSScriptRoot '..' '..' 'terraform' 'platform' 'variables.tf') -Destination $platformDir
+    }
+
+    function Clear-FakePlatform {
+        Remove-Item -Path (Join-Path $terraformDir 'platform'), (Join-Path $terraformDir 'backend.hcl') -Recurse -Force -ErrorAction Ignore
+    }
+
+    # -WhatIf writes its question to the host only: a transcript catches it.
+    function Get-Question([scriptblock]$Body) {
+        $file = Join-Path $TestDrive "transcript-$([guid]::NewGuid()).txt"
+        $null = Start-Transcript -Path $file -WhatIf:$false
+        try { $null = & $Body } finally { $null = Stop-Transcript }
+        Get-Content -Raw -Path $file
     }
 
     function ConvertTo-Change([string]$Type, [string[]]$Actions, [hashtable]$Before, [hashtable]$After) {
@@ -53,6 +86,12 @@ Describe 'Scripts' {
         $fake.rgOutput = 'rg-agtevt'
         $fake.clusterOutput = 'aks-agtevt'
         $fake.pools = '[{"name":"system","nodeLabels":null}]'
+        $fake.gpuPools = '[{"name":"system","nodeLabels":null},{"name":"ws0a1b2c3d4","nodeLabels":{"kaito.sh/workspace":"phi-4-mini"}},{"name":"apps","nodeLabels":{"team":"web"}}]'
+        # How many readings still show gpuPools before pools takes over, and
+        # whether deleting a pool removes it at once.
+        $fake.poolReadings = 0
+        $fake.deleteRemovesPool = $true
+        $fake.location = 'francecentral'
         $fake.aksPower = 'Running'
         $fake.pgState = 'Ready'
         $fake.registered = @(
@@ -62,6 +101,25 @@ Describe 'Scripts' {
         $fake.aksVersions = '{"values":[{"version":"1.36"},{"version":"1.37","isPreview":null}]}'
         $fake.gpuLimit = 36
         $fake.dasLimit = 20
+        $fake.coresLimit = 100
+        $fake.gpuRestrictions = @()
+        $fake.gpuOffered = $true
+        # The platform outputs besides published_models and agents. Terraform
+        # leaves out those that are null.
+        $fake.outputs = @{}
+        $fake.localStatus = 200
+        $fake.localCode = $null
+        $fake.scalewayStatus = 200
+        $fake.series = '3'
+        $fake.promQueries = [Collections.Generic.List[object]]::new()
+        $fake.publicRequests = [Collections.Generic.List[object]]::new()
+        $fake.grafanaAnswer = @{ status = 302; location = 'https://login.microsoftonline.com/x/oauth2/v2.0/authorize?state=y' }
+        $fake.registryAnswer = @{ status = 302; location = 'https://login.microsoftonline.com/x/oauth2/v2.0/authorize?state=y' }
+        $fake.applyStatus = 404
+        $fake.workspaceStatus = 'True'
+        $fake.workspaceMissing = $false
+        $fake.deploymentStatus = 'True'
+        $fake.readyReplicas = 1
         $fake.modelQuota = 100
         $fake.stateList = @()
         $fake.scope = 'api://fake-gateway/access_as_user'
@@ -96,7 +154,20 @@ Describe 'Scripts' {
                     return (@($fake.registered | ForEach-Object { @{ namespace = $_; registrationState = 'Registered' } }) | ConvertTo-Json -AsArray)
                 }
                 '^az aks get-versions' { return $fake.aksVersions }
-                '^az aks nodepool list' { return $fake.pools }
+                '^az aks nodepool list' {
+                    if ($fake.poolReadings -gt 0) { $fake.poolReadings--; return $fake.gpuPools }
+                    return $fake.pools
+                }
+                '^az aks nodepool delete' { if ($fake.deleteRemovesPool) { $fake.poolReadings = 0 } }
+                '^az vm list-skus' {
+                    # --size is a partial match: another size comes with it.
+                    $skus = @(@{ name = 'Standard_NV36adms_A10_v5'; family = 'other'; restrictions = @() })
+                    if ($fake.gpuOffered) {
+                        $skus += @{ name = 'Standard_NV36ads_A10_v5'; family = 'StandardNVADSA10v5Family'; restrictions = @($fake.gpuRestrictions)
+                            capabilities = @(@{ name = 'vCPUs'; value = '36' }); locationInfo = @(@{ location = 'francecentral'; zones = @('1', '2') }) }
+                    }
+                    return (ConvertTo-Json -InputObject $skus -Depth 6)
+                }
                 '^az aks show .*--query powerState.code' { return $fake.aksPower }
                 '^az account get-access-token' { return $fake.token }
                 '^az aks get-credentials .*--file (\S+)' { $fake.kubeconfig = $Matches[1] }
@@ -105,6 +176,7 @@ Describe 'Scripts' {
                     return (@(
                             @{ name = @{ value = 'standardDASv5Family' }; currentValue = 0; limit = $fake.dasLimit }
                             @{ name = @{ value = 'standardNVADSA10v5Family' }; currentValue = 0; limit = $fake.gpuLimit }
+                            @{ name = @{ value = 'cores' }; currentValue = 0; limit = $fake.coresLimit }
                         ) | ConvertTo-Json -Depth 4)
                 }
                 '^az cognitiveservices model list' {
@@ -130,23 +202,46 @@ Describe 'Scripts' {
         Mock -ModuleName Common terraform {
             $line = "terraform $args"
             $fake.calls.Add($line)
-            if ($line -match $fake.failOn) { Write-ExitCode 1; return $fake.failText }
             if ($line -match '-out=(\S+)') {
                 $planName = $Matches[1]
                 $null = $line -match '-chdir=(\S+)'
+                $flagFile = Join-Path $Matches[1] 'gpu.auto.tfvars'
+                $fake.flagAtPlan = if (Test-Path $flagFile) { Get-Content -Path $flagFile }
                 Set-Content -Path (Join-Path $Matches[1] $planName) -Value 'plan'
             }
+            if ($line -match $fake.failOn) { Write-ExitCode 1; return $fake.failText }
             switch -Regex ($line) {
                 ' version -json' { return '{"terraform_version":"1.14.3"}' }
                 ' show -json' { return $fake.plan }
                 ' output -raw resource_group_name' { return $fake.rgOutput }
                 ' output -raw gateway_scope' { return $fake.scope }
                 ' output -raw cluster_name' { return $fake.clusterOutput }
-                ' output -json' { return (@{ published_models = @{ value = @($fake.published) }; agents = @{ value = @($fake.agents) } } | ConvertTo-Json -Depth 4) }
+                ' output -raw location' { return $fake.location }
+                ' output -json' {
+                    $values = @{ published_models = @{ value = @($fake.published) }; agents = @{ value = @($fake.agents) } }
+                    foreach ($name in $fake.outputs.Keys) { $values[$name] = @{ value = $fake.outputs[$name] } }
+                    return ($values | ConvertTo-Json -Depth 4)
+                }
                 ' state list' { return $fake.stateList }
             }
         }
-        Mock -ModuleName Common kubectl { $fake.calls.Add("kubectl $args") }
+        Mock -ModuleName Common kubectl {
+            $line = "kubectl $args"
+            $fake.calls.Add($line)
+            if ($line -match $fake.failOn) { Write-ExitCode 1; return $fake.failText }
+            if ($line -match ' get workspace/') {
+                if ($fake.workspaceMissing) { return '{"metadata":{}}' }
+                return (@{ status = @{ conditions = @(
+                                @{ type = 'ResourceReady'; status = 'True'; reason = 'ok'; message = '' }
+                                @{ type = 'WorkspaceSucceeded'; status = $fake.workspaceStatus; reason = 'fakeReason'; message = 'fake message' }) } } | ConvertTo-Json -Depth 5)
+            }
+            if ($line -match ' get deployment/') {
+                # A Deployment without a ready pod has no readyReplicas at all.
+                $status = @{ conditions = @(@{ type = 'Available'; status = $fake.deploymentStatus; reason = 'MinimumReplicasUnavailable' }) }
+                if ($fake.readyReplicas) { $status.readyReplicas = $fake.readyReplicas }
+                return (@{ status = $status } | ConvertTo-Json -Depth 5)
+            }
+        }
         Mock -ModuleName Common Write-Information { $fake.messages.Add("$MessageData") }
         Mock Write-Information { $fake.messages.Add("$MessageData") }
         Mock Start-Sleep { }
@@ -156,6 +251,25 @@ Describe 'Scripts' {
             if ($uri -eq 'https://github.com/') {
                 if (-not $fake.githubStatus) { throw 'No route to host.' }
                 return [pscustomobject]@{ StatusCode = $fake.githubStatus; Content = '' }
+            }
+            if ($uri -match '^https://(grafana|registry)\.example\.org(/.*)$') {
+                $path = $Matches[2]
+                $answer = if ($Matches[1] -eq 'grafana') { $fake.grafanaAnswer } else { $fake.registryAnswer }
+                $fake.publicRequests.Add([pscustomobject]@{ Uri = $uri; Verb = "$Method"; Headers = $Headers })
+                if ($path -eq '/v0/apply') { $answer = @{ status = $fake.applyStatus; location = $null } }
+                if (-not $answer.status) { throw 'No route to host.' }
+                # Like the real cmdlet: it follows the redirect to the sign-in page,
+                # or, asked not to, answers it along with an error.
+                if ($answer.location -and (-not $PesterBoundParameters.ContainsKey('MaximumRedirection') -or $MaximumRedirection)) {
+                    return [pscustomobject]@{ StatusCode = 200; Content = 'sign in'; Headers = @{} }
+                }
+                if ($answer.location -and "$($PesterBoundParameters['ErrorAction'])" -notin 'SilentlyContinue', 'Ignore') { throw 'MaximumRedirectExceeded' }
+                return [pscustomobject]@{ StatusCode = $answer.status; Content = ''; Headers = $(if ($answer.location) { @{ Location = @($answer.location) } } else { @{} }) }
+            }
+            if ($uri -match '/api/v1/query\?query=(.+)$') {
+                $fake.promQueries.Add([pscustomobject]@{ Query = [uri]::UnescapeDataString($Matches[1]); Authorization = $(if ($Headers) { $Headers['Authorization'] }) })
+                $result = @(if ($fake.series) { @{ metric = @{}; value = @(1, $fake.series) } })
+                return [pscustomobject]@{ StatusCode = 200; Content = (@{ status = 'success'; data = @{ resultType = 'vector'; result = $result } } | ConvertTo-Json -Depth 6) }
             }
             if ($uri -notmatch '^http://127\.0\.0\.1:') {
                 if (-not $fake.registryStatus) { throw 'No route to host.' }
@@ -205,6 +319,11 @@ Describe 'Scripts' {
                 $status = 404
                 $content = @{ error = @{ code = 'model_not_found' } }
             }
+            elseif ($model -like '*-local-gpu') {
+                $status = $fake.localStatus
+                if ($fake.localCode) { $content = @{ error = @{ code = $fake.localCode } } }
+            }
+            elseif ($model -like '*-scaleway') { $status = $fake.scalewayStatus }
             [pscustomobject]@{ StatusCode = $status; Content = ($content | ConvertTo-Json -Depth 4) }
         }
         Mock Start-Process {
@@ -255,6 +374,44 @@ Describe 'Scripts' {
             foreach ($address in $addresses) { $message | Should -BeLike "*$([WildcardPattern]::Escape($address))*" }
         }
 
+        It 'with -Only, accepts the destruction of <case>: <accepted>' -ForEach @(
+            @{ case = 'the listed address'; accepted = $true; addresses = @('helm_release.local_model[0]'); actions = @('delete') }
+            @{ case = 'another address'; accepted = $false; addresses = @('helm_release.gateway'); actions = @('delete') }
+            @{ case = 'another address too'; accepted = $false; addresses = @('helm_release.local_model[0]', 'helm_release.gateway'); actions = @('delete') }
+            @{ case = 'the listed address, to replace it'; accepted = $false; addresses = @('helm_release.local_model[0]'); actions = @('delete', 'create') }
+        ) {
+            $changes = @(foreach ($address in $addresses) { [pscustomobject]@{ Address = $address; Actions = $actions } })
+            $check = { Assert-PlanDestroyAllowed -Changes $changes -Only 'helm_release.local_model[0]' }
+            if ($accepted) { $check | Should -Not -Throw }
+            else { $check | Should -Throw "*$([WildcardPattern]::Escape($addresses[-1]))*" }
+        }
+
+        It 'with an empty -Only, accepts no destruction and does not suggest an option the script lacks' {
+            $changes = @([pscustomobject]@{ Address = 'helm_release.gateway'; Actions = @('delete') })
+            { Assert-PlanDestroyAllowed -Changes $changes -Only @() } | Should -Throw '*helm_release.gateway*deploy-platform.ps1*'
+        }
+
+        It 'returns the output of kubectl' {
+            Get-KubectlOutput -n local-model get workspace/phi-4-mini -o json | Should -Match 'WorkspaceSucceeded'
+            $fake.calls[-1] | Should -Be 'kubectl -n local-model get workspace/phi-4-mini -o json'
+        }
+
+        It 'reads the GPU flag and size, gpu.auto.tfvars first: <case>' -ForEach @(
+            @{ case = 'nothing set'; tfvars = $null; auto = $null; enabled = $false; size = 'Standard_NV36ads_A10_v5' }
+            @{ case = 'terraform.tfvars alone'; tfvars = "gpu_enabled = true`r`ngpu_instance_type = `"Standard_NC4as_T4_v3`"`r`n"; auto = $null; enabled = $true; size = 'Standard_NC4as_T4_v3' }
+            @{ case = 'commented out'; tfvars = "# gpu_enabled = true`n"; auto = $null; enabled = $false; size = 'Standard_NV36ads_A10_v5' }
+            @{ case = 'both'; tfvars = "gpu_enabled = true`n"; auto = "gpu_enabled = false`n"; enabled = $false; size = 'Standard_NV36ads_A10_v5' }
+        ) {
+            try {
+                Initialize-FakePlatform
+                if ($tfvars) { [IO.File]::WriteAllText((Join-Path $platformDir 'terraform.tfvars'), $tfvars) }
+                if ($auto) { [IO.File]::WriteAllText($gpuFlag, $auto) }
+                $setting = Get-GpuSetting
+                $setting.Enabled | Should -Be $enabled
+                $setting.InstanceType | Should -Be $size
+            } finally { Clear-FakePlatform }
+        }
+
         It 'reads a Terraform output from the terraform directory' {
             Get-TerraformOutput 'resource_group_name' | Should -Be 'rg-agtevt'
             $fake.calls[-1] | Should -BeLike "terraform -chdir=*terraform output -raw resource_group_name"
@@ -279,6 +436,7 @@ Describe 'Scripts' {
             @{ script = 'deploy.ps1' }, @{ script = 'stop.ps1' }, @{ script = 'start.ps1' }
             @{ script = 'preflight.ps1' }, @{ script = 'bootstrap-state.ps1' }
             @{ script = 'deploy-platform.ps1' }, @{ script = 'destroy-platform.ps1' }, @{ script = 'Test-Platform.ps1' }
+            @{ script = 'gpu-start.ps1' }, @{ script = 'gpu-stop.ps1' }
         ) {
             $fake.registered = @()
             $fake.aksPower = if ($script -eq 'start.ps1') { 'Stopped' } else { 'Running' }
@@ -290,9 +448,16 @@ Describe 'Scripts' {
                 New-Item -ItemType Directory -Path (Join-Path $terraformDir 'platform') -Force | Out-Null
                 foreach ($file in 'backend.hcl', 'platform/backend.hcl') { Set-Content -Path (Join-Path $terraformDir $file) -Value 'key = "x"' }
             }
+            if ($script -like 'gpu-*') {
+                Initialize-FakePlatform
+                $fake.outputs = @{ kaito_workspace = 'phi-4-mini'; local_model_namespace = 'local-model'; local_model_published_name = 'Phi-4-mini-local-gpu' }
+                $fake.plan = ConvertTo-GpuPlan ($script -eq 'gpu-start.ps1')
+                # Long enough for gpu-stop.ps1 to delete the pool itself.
+                if ($script -eq 'gpu-stop.ps1') { $fake.poolReadings = 1000 }
+            }
             & (Join-Path $scripts $script) @parameters
-            Remove-Item -Path (Join-Path $terraformDir 'backend.hcl') -ErrorAction Ignore
-            Remove-Item -Path (Join-Path $terraformDir 'platform') -Recurse -Force -ErrorAction Ignore
+            Clear-FakePlatform
+            if ($script -eq 'gpu-stop.ps1') { $fake.calls -match 'nodepool delete' | Should -Not -BeNullOrEmpty }
 
             $calls = @($fake.calls -match '^az ' -notmatch '^az (account|ad) ')
             $calls | Should -Not -BeNullOrEmpty
@@ -303,7 +468,7 @@ Describe 'Scripts' {
     Context 'Every script' {
         It '<name> requires PowerShell 7' -ForEach @(
             foreach ($file in 'Common.psm1', 'bootstrap-state.ps1', 'preflight.ps1', 'deploy.ps1', 'destroy.ps1', 'stop.ps1', 'start.ps1',
-                'deploy-platform.ps1', 'destroy-platform.ps1', 'Test-Platform.ps1') {
+                'deploy-platform.ps1', 'destroy-platform.ps1', 'Test-Platform.ps1', 'gpu-start.ps1', 'gpu-stop.ps1') {
                 @{ name = $file }
             }
         ) {
@@ -948,6 +1113,124 @@ Describe 'Scripts' {
             @($fake.messages -match '^NON ') | Should -HaveCount 5
             $fake.mcpRequests | Should -HaveCount 1
         }
+
+        It 'checks the local model with the GPU <case>: <line>' -ForEach @(
+            @{ case = 'on'; gpu = $true; status = 200; code = $null; line = 'OUI'; detail = 'répond 200$' }
+            @{ case = 'on, model loading'; gpu = $true; status = 503; code = $null; line = 'NON'; detail = 'répond 200 : réponse 503' }
+            @{ case = 'off'; gpu = $false; status = 503; code = 'local_model_stopped'; line = 'OUI'; detail = '503 local_model_stopped$' }
+            @{ case = 'off, without the message'; gpu = $false; status = 503; code = $null; line = 'NON'; detail = 'local_model_stopped : réponse 503' }
+            @{ case = 'off, but answering'; gpu = $false; status = 200; code = $null; line = 'NON'; detail = 'local_model_stopped : réponse 200' }
+        ) {
+            $fake.published += 'Phi-4-mini-local-gpu'
+            $fake.outputs = @{ gpu_enabled = $gpu; local_model_published_name = 'Phi-4-mini-local-gpu' }
+            $fake.localStatus = $status
+            $fake.localCode = $code
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be ([int]($line -eq 'NON'))
+            @($fake.messages -match 'Phi-4-mini-local-gpu') | Should -HaveCount 1
+            $fake.messages -match "^$line  .*Phi-4-mini-local-gpu.*$detail" | Should -Not -BeNullOrEmpty
+        }
+
+        It 'checks the Scaleway model when it answers <status>: <line>' -ForEach @(
+            @{ status = 200; line = 'OUI'; detail = 'répond 200$' }
+            @{ status = 401; line = 'NON'; detail = "401.*Key Vault.*valeur d'attente" }
+            @{ status = 403; line = 'NON'; detail = "403.*Key Vault.*valeur d'attente" }
+            @{ status = 500; line = 'NON'; detail = 'réponse 500$' }
+        ) {
+            $fake.published += 'mistral-scaleway'
+            $fake.outputs = @{ scaleway_published_name = 'mistral-scaleway' }
+            $fake.scalewayStatus = $status
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be ([int]($line -eq 'NON'))
+            $fake.messages -match "^$line  .*mistral-scaleway.*$detail" | Should -Not -BeNullOrEmpty
+        }
+
+        It 'asks Prometheus, through its own port-forward and without the token, for the gateway requests: <line>' -ForEach @(
+            @{ line = 'OUI'; series = '3' }, @{ line = 'NON'; series = $null }, @{ line = 'NON'; series = '0' }
+        ) {
+            $fake.outputs = @{ monitoring_enabled = $true }
+            $fake.series = $series
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be ([int]($line -eq 'NON'))
+            $fake.messages -match "^$line  Prometheus.*agentgateway_requests_total" | Should -HaveCount 1
+            $fake.calls -match '^start ' | Should -HaveCount 2
+            ($fake.calls -match '^start ')[1] | Should -BeLike 'start kubectl *-n monitoring port-forward*service/kps-kube-prometheus-stack-prometheus *:9090'
+            $fake.calls -match '^stop-process ' | Should -HaveCount 2
+            $fake.promQueries[0].Query | Should -Be 'count(agentgateway_requests_total)'
+            $fake.promQueries.Authorization | Where-Object { $_ } | Should -BeNullOrEmpty
+        }
+
+        It 'says NON, and runs the rest, when the port-forward to Prometheus does not start' {
+            $fake.outputs = @{ monitoring_enabled = $true; grafana_host = 'grafana.example.org' }
+            Mock Start-Process {
+                Set-Content -Path $RedirectStandardOutput -Value ''
+                [pscustomobject]@{ Id = 4243; HasExited = $true }
+            } -ParameterFilter { "$ArgumentList" -match 'monitoring' }
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            $fake.messages -match '^NON  Prometheus.*port-forward' | Should -HaveCount 1
+            $fake.messages -match '^OUI  .*grafana\.example\.org' | Should -HaveCount 1
+            $fake.calls | Should -Contain 'stop-process 4243'
+        }
+
+        It 'checks that <name> sends a visitor without a session to the sign-in: <line> when it <case>' -ForEach @(
+            foreach ($name in 'grafana', 'registry') {
+                @{ name = $name; case = 'redirects there'; line = 'OUI'; detail = 'connexion$'; status = 302; location = 'https://login.microsoftonline.com/x/oauth2/v2.0/authorize?state=y' }
+                @{ name = $name; case = 'answers 200'; line = 'NON'; detail = 'réponse 200'; status = 200; location = $null }
+                @{ name = $name; case = 'redirects elsewhere'; line = 'NON'; detail = 'ailleurs'; status = 302; location = 'https://elsewhere.example.org/' }
+                @{ name = $name; case = 'answers 503'; line = 'NON'; detail = 'réponse 503'; status = 503; location = $null }
+                @{ name = $name; case = 'does not answer'; line = 'NON'; detail = 'No route'; status = 0; location = $null }
+            }
+        ) {
+            $fake.outputs = @{ "${name}_host" = "$name.example.org" }
+            $fake["${name}Answer"] = @{ status = $status; location = $location }
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be ([int]($line -eq 'NON'))
+            $fake.messages -match "^$line  https://$name\.example\.org/ .*$detail" | Should -HaveCount 1
+            $fake.publicRequests[0].Uri | Should -Be "https://$name.example.org/"
+        }
+
+        It 'posts to the public registry without credentials: <line> when it answers <status>' -ForEach @(
+            @{ status = 404; line = 'OUI' }, @{ status = 401; line = 'OUI' }, @{ status = 302; line = 'OUI' }
+            @{ status = 200; line = 'NON' }, @{ status = 202; line = 'NON' }
+        ) {
+            $fake.outputs = @{ registry_host = 'registry.example.org' }
+            $fake.applyStatus = $status
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be ([int]($line -eq 'NON'))
+            $fake.messages -match "^$line  POST https://registry\.example\.org/v0/apply" | Should -HaveCount 1
+            $post = @($fake.publicRequests | Where-Object Verb -EQ 'Post')
+            $post | Should -HaveCount 1
+            $post[0].Uri | Should -Be 'https://registry.example.org/v0/apply'
+            $fake.publicRequests | Where-Object { $_.Headers -and $_.Headers['Authorization'] } | Should -BeNullOrEmpty
+        }
+
+        It 'never writes the token with every component enabled and failing' {
+            $fake.published += 'Phi-4-mini-local-gpu', 'mistral-scaleway'
+            $fake.outputs = @{ gpu_enabled = $false; local_model_published_name = 'Phi-4-mini-local-gpu'; scaleway_published_name = 'mistral-scaleway'
+                monitoring_enabled = $true; grafana_host = 'grafana.example.org'; registry_host = 'registry.example.org' }
+            foreach ($failure in $null, "refused: Bearer $($fake.token)") {
+                $fake.requestError = $failure
+                $fake.localCode = "echo $($fake.token)"
+                $fake.scalewayStatus = 401
+                $fake.series = $null
+                $fake.grafanaAnswer = $fake.registryAnswer = @{ status = 0; location = $null }
+                $global:Error.Clear()
+                $streams = & $testPlatform -SubscriptionId $subscription -Verbose -Debug *>&1 | Out-String
+                "$streams`n$($fake.messages -join "`n")`n$($fake.calls -join "`n")" | Should -Not -Match $fake.token
+                Get-Error -Newest 256 | Out-String -Width 500 | Should -Not -Match $fake.token
+            }
+            $fake.requests.Authorization | Should -Contain "Bearer $($fake.token)"
+        }
+
+        It 'prints no line for a component that is not enabled' {
+            $fake.outputs = @{ gpu_enabled = $false; monitoring_enabled = $false }
+            & $testPlatform -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+            @($fake.messages -match '^(OUI|NON) ') | Should -HaveCount 4
+            $fake.publicRequests | Should -HaveCount 0
+            $fake.calls -match '^start ' | Should -HaveCount 1
+        }
     }
 
     Context 'Repository' {
@@ -959,13 +1242,304 @@ Describe 'Scripts' {
         }
     }
 
+    Context 'GPU scripts' {
+        BeforeAll {
+            $script:gpuStart = Join-Path $scripts 'gpu-start.ps1'
+            $script:gpuStop = Join-Path $scripts 'gpu-stop.ps1'
+        }
+
+        BeforeEach {
+            Initialize-FakePlatform
+            $fake.outputs = @{ gpu_enabled = $false; kaito_workspace = 'phi-4-mini'; local_model_namespace = 'local-model'; local_model_published_name = 'Phi-4-mini-local-gpu' }
+        }
+
+        AfterEach { Clear-FakePlatform }
+
+        It '<script> asks for confirmation by default' -ForEach @(@{ script = 'gpu-start.ps1' }, @{ script = 'gpu-stop.ps1' }) {
+            $binding = (Get-Command (Join-Path $scripts $script)).ScriptBlock.Attributes | Where-Object { $_ -is [Management.Automation.CmdletBindingAttribute] }
+            "$($binding.ConfirmImpact)" | Should -Be 'High'
+            $binding.SupportsShouldProcess | Should -BeTrue
+        }
+
+        It '<script> refuses a stopped cluster and writes nothing' -ForEach @(@{ script = 'gpu-start.ps1' }, @{ script = 'gpu-stop.ps1' }) {
+            $fake.aksPower = 'Stopped'
+            { & (Join-Path $scripts $script) -SubscriptionId $subscription -Confirm:$false } | Should -Throw "*n'est pas démarré*"
+            $fake.calls -match '^terraform .* (plan|apply) ' | Should -BeNullOrEmpty
+            $gpuFlag | Should -Not -Exist
+        }
+
+        # The whole of vigilance point 6: every way out before a change.
+        It '<script> gives the file back <before> when <case>' -ForEach @(
+            foreach ($script in 'gpu-start.ps1', 'gpu-stop.ps1') {
+                foreach ($content in $null, "# kept`r`ngpu_enabled = false`r`n") {
+                    foreach ($case in 'the plan is not confirmed', 'the plan fails', 'the guard refuses the plan', 'the apply fails before any change') {
+                        @{ script = $script; content = $content; before = $(if ($content) { 'as it was' } else { 'missing, as it was,' }); case = $case }
+                    }
+                }
+            }
+        ) {
+            if ($content) { [IO.File]::WriteAllText($gpuFlag, $content) }
+            $fake.plan = ConvertTo-GpuPlan ($script -eq 'gpu-start.ps1')
+            $parameters = @{ SubscriptionId = $subscription; Confirm = $false }
+            switch ($case) {
+                'the plan is not confirmed' { $parameters = @{ SubscriptionId = $subscription; WhatIf = $true } }
+                'the plan fails' { $fake.failOn = ' plan ' }
+                'the guard refuses the plan' {
+                    $fake.plan = ConvertTo-GpuPlan ($script -eq 'gpu-start.ps1') @(ConvertTo-Change 'kubernetes_labels' @('delete') @{ id = 'x' } $null)
+                }
+                'the apply fails before any change' { $fake.failOn = ' apply '; $fake.failText = 'Error acquiring the state lock' }
+            }
+            if ($parameters.WhatIf) { & (Join-Path $scripts $script) @parameters }
+            else { { & (Join-Path $scripts $script) @parameters } | Should -Throw }
+
+            # The plan did see the new value.
+            $fake.flagAtPlan | Should -Be "gpu_enabled = $(($script -eq 'gpu-start.ps1').ToString().ToLowerInvariant())"
+            if ($content) { [IO.File]::ReadAllText($gpuFlag) | Should -BeExactly $content }
+            else { $gpuFlag | Should -Not -Exist }
+            $fake.calls -match 'nodepool delete' | Should -BeNullOrEmpty
+            if ($case -notlike 'the apply*') { $fake.calls -match ' apply ' | Should -BeNullOrEmpty }
+            Get-ChildItem -Path $platformDir -Filter '*.tfplan' | Should -BeNullOrEmpty
+        }
+
+        It '<script> keeps the new value when the apply stops midway, and says what may be left' -ForEach @(
+            @{ script = 'gpu-start.ps1'; value = 'true'; expected = '*Phi-4-mini-local-gpu*503*gpu-stop.ps1*' }
+            @{ script = 'gpu-stop.ps1'; value = 'false'; expected = '*facturé*gpu-stop.ps1*' }
+        ) {
+            $fake.plan = ConvertTo-GpuPlan ($script -eq 'gpu-start.ps1')
+            $fake.failOn = ' apply '
+            $fake.failText = "helm_release.models: Modifying... [id=models]"
+            { & (Join-Path $scripts $script) -SubscriptionId $subscription -Confirm:$false } | Should -Throw $expected
+            Get-Content -Path $gpuFlag | Should -Be "gpu_enabled = $value"
+        }
+
+        Context 'gpu-start.ps1' {
+            BeforeEach { $fake.plan = ConvertTo-GpuPlan $true }
+
+            It 'applies the plan, waits for the model and says it is billed' {
+                & $gpuStart -SubscriptionId $subscription -Confirm:$false
+                $fake.calls -match ' plan ' | Should -BeLike "terraform -chdir=*platform plan -input=false -var subscription_id=$subscription -out=gpu-start.tfplan"
+                $fake.calls -match ' apply ' | Should -BeLike 'terraform -chdir=*platform apply -input=false gpu-start.tfplan'
+                Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
+                $fake.calls -match 'kubectl ' | Should -BeLike 'kubectl --kubeconfig * -n local-model get *'
+                $fake.kubeconfig | Should -Not -BeNullOrEmpty
+                $fake.kubeconfig | Should -Not -Exist
+                $text = $fake.messages -join "`n"
+                $text | Should -Match 'Modèle local prêt : Phi-4-mini-local-gpu'
+                $text | Should -Match 'facturé(.|\n)*gpu-stop\.ps1'
+            }
+
+            It 'names the VM size and the hourly billing in the question' {
+                $fake.plan = ConvertTo-GpuPlan $true
+                $question = Get-Question { & $gpuStart -SubscriptionId $subscription -WhatIf }
+                ($question -replace '\s+', ' ') | Should -Match 'Standard_NV36ads_A10_v5.*facturé à l.heure'
+            }
+
+            It 'refuses when no KAITO model is published' {
+                foreach ($name in 'kaito_workspace', 'local_model_namespace', 'local_model_published_name') { $fake.outputs.Remove($name) }
+                { & $gpuStart -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*kaito_model*deploy-platform.ps1*'
+                $fake.calls -match ' plan | apply ' | Should -BeNullOrEmpty
+                $gpuFlag | Should -Not -Exist
+            }
+
+            It 'refuses before any plan when <case>' -ForEach @(
+                @{ case = 'the family quota is short'; key = 'gpuLimit'; value = 35; expected = '*Family*35 vCPU*' }
+                @{ case = 'the regional quota is short'; key = 'coresLimit'; value = 35; expected = '*régional*35 vCPU*' }
+                @{ case = 'the size is not offered'; key = 'gpuOffered'; value = $false; expected = '*Standard_NV36ads_A10_v5*francecentral*' }
+            ) {
+                $fake[$key] = $value
+                { & $gpuStart -SubscriptionId $subscription -Confirm:$false } | Should -Throw $expected
+                $fake.calls -match ' plan | apply ' | Should -BeNullOrEmpty
+                $gpuFlag | Should -Not -Exist
+            }
+
+            It 'checks the region the platform runs in' {
+                $fake.location = 'northeurope'
+                & $gpuStart -SubscriptionId $subscription -Confirm:$false
+                $fake.calls -match '^az vm ' | ForEach-Object { $_ | Should -Match '--location northeurope ' }
+            }
+
+            It 'runs again after a timeout: its own pool uses the quota, nothing to apply, waits' {
+                [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n")
+                $fake.gpuLimit = 0
+                $fake.poolReadings = 1000
+                $fake.plan = ConvertTo-Plan @() @{ gpu_enabled = $true; gpu_instance_type = 'Standard_NV36ads_A10_v5' }
+                & $gpuStart -SubscriptionId $subscription -Confirm:$false
+                $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+                Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
+                $fake.messages -match 'Modèle local prêt' | Should -Not -BeNullOrEmpty
+            }
+
+            It 'refuses a plan whose <case>, which was not checked' -ForEach @(
+                @{ case = 'size differs'; variables = @{ gpu_enabled = $true; gpu_instance_type = 'Standard_NC96ads_A100_v4' }; expected = '*Standard_NC96ads_A100_v4*' }
+                @{ case = 'GPU stays off'; variables = @{ gpu_enabled = $false; gpu_instance_type = 'Standard_NV36ads_A10_v5' }; expected = '*gpu_enabled*' }
+            ) {
+                $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('update') @{ name = 'models' } @{ name = 'models' }) $variables
+                { & $gpuStart -SubscriptionId $subscription -Confirm:$false } | Should -Throw $expected
+                $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+                $gpuFlag | Should -Not -Exist
+            }
+
+            # KAITO can report success while the pod never became ready.
+            It 'does not call the model ready, shows the conditions and says it is billed, when <case>' -ForEach @(
+                @{ case = 'the Workspace never succeeds'; values = @{ workspaceStatus = 'False' } }
+                @{ case = 'the Workspace has no status'; values = @{ workspaceMissing = $true } }
+                @{ case = 'the Workspace succeeded but the Deployment is not available'; values = @{ deploymentStatus = 'False'; readyReplicas = 0 } }
+                @{ case = 'the Workspace succeeded but no replica is ready'; values = @{ readyReplicas = 0 } }
+                @{ case = 'kubectl fails'; values = @{ failOn = '^kubectl '; failText = 'connection refused' } }
+            ) {
+                foreach ($key in $values.Keys) { $fake[$key] = $values[$key] }
+                { & $gpuStart -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*Standard_NV36ads_A10_v5*facturé*gpu-stop.ps1*'
+                $text = $fake.messages -join "`n"
+                $text | Should -Not -Match 'Modèle local prêt'
+                if ($case -like '*succe*') { $text | Should -Match 'WorkspaceSucceeded\s*=\s*(True|False)' }
+                if ($case -like '*Deployment*') { $text | Should -Match 'Deployment.*Available\s*=\s*False' }
+                if ($case -eq 'kubectl fails') { $text | Should -Match 'connection refused' }
+                # 45 minutes, 30 seconds apart.
+                Should -Invoke Start-Sleep -Times 89 -ParameterFilter { $Seconds -eq 30 }
+                # The node exists: the flag tells the truth.
+                Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
+                $fake.kubeconfig | Should -Not -Exist
+            }
+        }
+
+        Context 'gpu-stop.ps1' {
+            BeforeEach {
+                $fake.plan = ConvertTo-GpuPlan $false
+                [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n")
+            }
+
+            It 'accepts the destruction of the local model and waits until the pool is gone' {
+                $fake.poolReadings = 4
+                & $gpuStop -SubscriptionId $subscription -Confirm:$false
+                $fake.calls -match ' plan ' | Should -BeLike "terraform -chdir=*platform plan -input=false -var subscription_id=$subscription -out=gpu-stop.tfplan"
+                $fake.calls -match ' apply ' | Should -BeLike 'terraform -chdir=*platform apply -input=false gpu-stop.tfplan'
+                Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = false'
+                $fake.calls -match 'nodepool delete' | Should -BeNullOrEmpty
+                $fake.poolReadings | Should -Be 0
+                $fake.messages -match 'GPU éteint' | Should -Not -BeNullOrEmpty
+            }
+
+            It 'stops on any other destruction and names it' {
+                $change = ConvertTo-Change 'helm_release' @('delete') @{ name = 'gateway' } $null
+                $change.address = 'helm_release.gateway'
+                $fake.plan = ConvertTo-GpuPlan $false @($change)
+                { & $gpuStop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*helm_release.gateway*'
+                $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+                Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
+            }
+
+            It 'deletes the labelled pool itself, and only that one, when it does not go away' {
+                $fake.poolReadings = 1000
+                & $gpuStop -SubscriptionId $subscription -Confirm:$false
+                $fake.calls -match 'nodepool delete' | Should -Be "az aks nodepool delete --resource-group rg-agtevt --cluster-name aks-agtevt --name ws0a1b2c3d4 --no-wait --subscription $subscription"
+                # 15 minutes, 30 seconds apart, before that.
+                Should -Invoke Start-Sleep -Times 29 -ParameterFilter { $Seconds -eq 30 }
+            }
+
+            It 'fails and says the GPU is still billed when a pool remains<case>' -ForEach @(
+                @{ case = ''; failOn = 'nothing' }, @{ case = ' because its deletion is refused'; failOn = 'nodepool delete' }
+            ) {
+                $fake.poolReadings = 1000
+                $fake.deleteRemovesPool = $false
+                $fake.failOn = $failOn
+                { & $gpuStop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*encore facturé*ws0a1b2c3d4*'
+                $fake.messages -match 'GPU éteint' | Should -BeNullOrEmpty
+            }
+
+            It 'does not take a list it cannot read for an empty one' {
+                $fake.failOn = 'nodepool list'
+                { & $gpuStop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*facturé*'
+                $fake.messages -match 'GPU éteint' | Should -BeNullOrEmpty
+            }
+
+            It 'survives a reading that fails once' {
+                $fake.poolReadings = 2
+                Mock Start-Sleep { $fake.failOn = 'nothing' }
+                $fake.failOn = 'nodepool list'
+                & $gpuStop -SubscriptionId $subscription -Confirm:$false
+                $fake.messages -match 'GPU éteint' | Should -Not -BeNullOrEmpty
+            }
+
+            It 'removes a pool left behind when there is nothing to apply' {
+                $fake.plan = ConvertTo-Plan @()
+                $fake.poolReadings = 1000
+                & $gpuStop -SubscriptionId $subscription -Confirm:$false
+                $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+                $fake.calls -match 'nodepool delete' | Should -HaveCount 1
+            }
+
+            It 'refuses a plan that keeps the GPU on, and deletes no pool' {
+                $fake.plan = ConvertTo-Plan @() @{ gpu_enabled = $true }
+                $fake.poolReadings = 1000
+                { & $gpuStop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*gpu_enabled = true*'
+                $fake.calls -match 'nodepool delete' | Should -BeNullOrEmpty
+                Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
+            }
+
+            It 'deletes nothing under -WhatIf when a pool is left behind' {
+                $fake.plan = ConvertTo-Plan @()
+                $fake.poolReadings = 1000
+                & $gpuStop -SubscriptionId $subscription -WhatIf
+                $fake.calls -match 'nodepool delete' | Should -BeNullOrEmpty
+                Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
+            }
+        }
+    }
+
     Context 'stop.ps1' {
         BeforeAll { $script:stop = Join-Path $scripts 'stop.ps1' }
 
-        It 'does not stop the cluster while a KAITO GPU pool exists' {
-            $fake.pools = '[{"name":"system","nodeLabels":null},{"name":"gpu","nodeLabels":{"kaito.sh/workspace":"llm"}}]'
-            { & $stop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*GPU*'
+        AfterEach { Clear-FakePlatform }
+
+        It 'turns the GPU off first when <case>' -ForEach @(@{ case = 'a pool exists'; readings = 3; flag = $null }, @{ case = 'only the flag is on'; readings = 0; flag = "gpu_enabled = true`n" }) {
+            Initialize-FakePlatform
+            if ($flag) { [IO.File]::WriteAllText($gpuFlag, $flag) }
+            $fake.plan = ConvertTo-GpuPlan $false
+            $fake.poolReadings = $readings
+            & $stop -SubscriptionId $subscription -Confirm:$false
+            $apply = $fake.calls.FindIndex({ param($c) $c -like 'terraform * apply *gpu-stop.tfplan' })
+            $clusterStop = $fake.calls.FindIndex({ param($c) $c -like 'az aks stop *' })
+            $apply | Should -BeGreaterThan -1
+            $clusterStop | Should -BeGreaterThan $apply
+        }
+
+        It 'does not stop the cluster while a KAITO GPU pool remains' {
+            Initialize-FakePlatform
+            $fake.plan = ConvertTo-GpuPlan $false
+            $fake.poolReadings = 1000
+            $fake.deleteRemovesPool = $false
+            { & $stop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*GPU*encore facturé*'
             $fake.calls -match ' stop ' | Should -BeNullOrEmpty
+        }
+
+        It 'checks by itself: refuses when gpu-stop.ps1 returns and <case>' -ForEach @(
+            @{ case = 'a pool is still there'; pool = $true }, @{ case = 'the flag is still on'; pool = $false }
+        ) {
+            Initialize-FakePlatform
+            [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n")
+            if ($pool) { $fake.poolReadings = 1000 }
+            $own = Join-Path $scripts 'gpu-stop.ps1'
+            $saved = [IO.File]::ReadAllText($own)
+            # What answering no to its question looks like.
+            Set-Content -Path $own -Value 'param($SubscriptionId, $Prefix, [switch]$Confirm, [switch]$WhatIf)'
+            try { { & $stop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*GPU*gpu-stop.ps1*' }
+            finally { [IO.File]::WriteAllText($own, $saved, [Text.UTF8Encoding]::new($true)) }
+            $fake.calls -match ' stop ' | Should -BeNullOrEmpty
+        }
+
+        It 'changes nothing under -WhatIf with a GPU pool' {
+            Initialize-FakePlatform
+            [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n")
+            $fake.plan = ConvertTo-GpuPlan $false
+            $fake.poolReadings = 1000
+            & $stop -SubscriptionId $subscription -WhatIf
+            $fake.calls -match ' (stop|apply|delete) ' | Should -BeNullOrEmpty
+            Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
+        }
+
+        It 'does not call Terraform without a GPU' {
+            & $stop -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match '^terraform ' | Should -BeNullOrEmpty
         }
 
         It 'stops the cluster then PostgreSQL and says what is still billed' {
@@ -1003,6 +1577,16 @@ Describe 'Scripts' {
             $fake.calls[-1] | Should -BeLike 'kubectl --context aks-agtevt-admin wait --for=condition=Ready nodes --all*'
         }
 
+        It 'never turns the GPU on, whatever the flag, and gives the command' {
+            try {
+                Initialize-FakePlatform
+                [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n")
+                & $startScript -SubscriptionId $subscription -Confirm:$false
+            } finally { Clear-FakePlatform }
+            $fake.calls -match '^terraform |list-skus' | Should -BeNullOrEmpty
+            $fake.messages -match 'gpu-start\.ps1 -SubscriptionId' | Should -Not -BeNullOrEmpty
+        }
+
         It 'stops on any other PostgreSQL error' {
             $fake.failOn = 'flexible-server start'
             $fake.pgState = 'Stopped'
@@ -1022,9 +1606,11 @@ Describe 'Scripts' {
         BeforeEach {
             $script:previousToken = $env:CLOUDFLARE_API_TOKEN
             $env:CLOUDFLARE_API_TOKEN = 'secret-token-value'
+            Initialize-FakePlatform
         }
 
         AfterEach {
+            Clear-FakePlatform
             $env:CLOUDFLARE_API_TOKEN = $previousToken
             Remove-Item -Path (Join-Path $terraformDir 'terraform.tfvars') -ErrorAction Ignore
         }
@@ -1038,7 +1624,7 @@ Describe 'Scripts' {
         It 'asks each registry once, without authentication, and accepts 401' {
             & $preflight -SubscriptionId $subscription
             foreach ($url in 'https://quay.io/v2/', 'https://ghcr.io/v2/', 'https://registry.librechat.ai/v2/',
-                'https://cr.agentgateway.dev/v2/', 'https://registry-1.docker.io/v2/') {
+                'https://cr.agentgateway.dev/v2/', 'https://registry-1.docker.io/v2/', 'https://mcr.microsoft.com/v2/') {
                 Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { "$Uri" -eq $url -and $TimeoutSec -le 10 -and -not $Headers }
             }
             $fake.messages -join "`n" | Should -Not -Match 'Avertissement\s+Registre'
@@ -1051,7 +1637,7 @@ Describe 'Scripts' {
             & $preflight -SubscriptionId $subscription
             $LASTEXITCODE | Should -Be 0
             $text = $fake.messages -join "`n"
-            foreach ($registry in 'quay.io', 'cr.agentgateway.dev', 'registry-1.docker.io') {
+            foreach ($registry in 'quay.io', 'cr.agentgateway.dev', 'registry-1.docker.io', 'mcr.microsoft.com') {
                 $text | Should -Match "Avertissement\s+Registre $([regex]::Escape($registry))"
             }
             $text | Should -Match 'depuis ce poste'
@@ -1102,10 +1688,52 @@ Describe 'Scripts' {
             $LASTEXITCODE | Should -Be 1
         }
 
-        It 'returns 0 when only the GPU quota is missing' {
-            $fake.gpuLimit = 0
+        It 'only warns, with the GPU off, when <case>' -ForEach @(
+            @{ case = 'the GPU quota is missing'; key = 'gpuLimit'; value = 0; expected = 'Avertissement\s+Quota StandardNVADSA10v5Family' }
+            @{ case = 'the regional quota fits the cluster only'; key = 'coresLimit'; value = 47; expected = 'Avertissement\s+Quota régional' }
+            @{ case = 'the size is not offered'; key = 'gpuOffered'; value = $false; expected = 'Avertissement\s+Taille GPU' }
+        ) {
+            $fake[$key] = $value
             & $preflight -SubscriptionId $subscription
             $LASTEXITCODE | Should -Be 0
+            $fake.messages -join "`n" | Should -Match $expected
+        }
+
+        It 'returns 1, with the GPU on, when <case>' -ForEach @(
+            @{ case = 'the GPU quota is missing'; key = 'gpuLimit'; value = 0; expected = 'Échec\s+Quota StandardNVADSA10v5Family' }
+            @{ case = 'the regional quota does not fit both'; key = 'coresLimit'; value = 47; expected = 'Échec\s+Quota régional' }
+            @{ case = 'the size is not offered'; key = 'gpuOffered'; value = $false; expected = 'Échec\s+Taille GPU.*Standard_NV36ads_A10_v5' }
+            @{ case = 'the subscription may not use the size'; key = 'gpuRestrictions'; expected = 'Échec\s+Taille GPU(.|\n)*NotAvailableForSubscription'
+                value = @(@{ type = 'Location'; reasonCode = 'NotAvailableForSubscription'; restrictionInfo = @{ locations = @('francecentral') } }) }
+            @{ case = 'the size is refused in every zone'; key = 'gpuRestrictions'; expected = 'Échec\s+Taille GPU'
+                value = @(@{ type = 'Zone'; reasonCode = 'NotAvailableForSubscription'; restrictionInfo = @{ zones = @('1', '2') } }) }
+        ) {
+            [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n")
+            $fake[$key] = $value
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
+            $fake.messages -join "`n" | Should -Match $expected
+        }
+
+        It 'accepts, with the GPU on, a size refused in one zone only' {
+            [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n")
+            $fake.gpuRestrictions = @(@{ type = 'Zone'; reasonCode = 'NotAvailableForSubscription'; restrictionInfo = @{ zones = @('1') } })
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+        }
+
+        It 'does not count the running GPU node as a missing quota' {
+            [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n")
+            $fake.gpuLimit = 0
+            $fake.poolReadings = 1
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 0
+        }
+
+        It 'returns 1 when the regional quota does not even fit the cluster' {
+            $fake.coresLimit = 11
+            & $preflight -SubscriptionId $subscription
+            $LASTEXITCODE | Should -Be 1
         }
 
         It 'returns 1 when <name>' -ForEach @(

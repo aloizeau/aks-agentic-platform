@@ -13,6 +13,11 @@ starts with gpt-light, billed per token, and fails when there is none. When agen
 are published, three more checks reach the kagent MCP endpoint (/mcp); the last
 one asks an agent a question, billed per token too.
 
+One more line for each component that is enabled: the local model (or, with the
+GPU off, the message the gateway answers in its place), the Scaleway model (billed
+per token), Prometheus, and the public hosts of Grafana and of the registry. These
+are called over the Internet, without a token.
+
 .EXAMPLE
 ./scripts/Test-Platform.ps1 -SubscriptionId <id>
 #>
@@ -35,10 +40,10 @@ $script:failed = $false
 
 # Verbose and debug streams stay off: the headers hold the token.
 function Send-Request {
-    param([Parameter(Mandatory)][string]$Path, [switch]$Authenticated, [string]$Model, [hashtable]$Rpc)
+    param([Parameter(Mandatory)][string]$Path, [switch]$Authenticated, [string]$Model, [hashtable]$Rpc, [string]$BaseUrl = $script:baseUrl)
 
     $request = @{
-        Uri                = "$script:baseUrl$Path"
+        Uri                = "$BaseUrl$Path"
         Method             = 'Get'
         Headers            = @{}
         TimeoutSec         = 120
@@ -82,6 +87,48 @@ function Send-Request {
     try { $json = $response.Content | ConvertFrom-Json -AsHashtable }
     catch { $json = $null }
     [pscustomobject]@{ Status = [int]$response.StatusCode; Json = $json; Content = "$($response.Content)" }
+}
+
+# A request to a public host, as a visitor without a session: no token, and the
+# redirect is returned, not followed.
+function Send-PublicRequest([string]$Uri, [string]$Method = 'Get') {
+    $request = @{
+        Uri                = $Uri
+        Method             = $Method
+        TimeoutSec         = 30
+        SkipHttpErrorCheck = $true
+        MaximumRedirection = 0
+        # A redirect that is not followed is also reported as an error. A host that
+        # does not answer still throws.
+        ErrorAction        = 'SilentlyContinue'
+        Verbose            = $false
+        Debug              = $false
+    }
+    $response = Invoke-WebRequest @request
+    [pscustomobject]@{ Status = [int]$response.StatusCode; Location = "$(@($response.Headers['Location'])[0])" }
+}
+
+# Forwards a local port to a Service and returns its URL. The caller cleans up
+# $script:forwards. kubectl reads KUBECONFIG, which it inherits.
+function Open-Forward([string]$Namespace, [string]$Service, [int]$RemotePort) {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+
+    $log = [IO.Path]::GetTempFileName()
+    $errors = [IO.Path]::GetTempFileName()
+    $forward = [pscustomobject]@{ Process = $null; Files = @($log, $errors) }
+    $script:forwards.Add($forward)
+    $forward.Process = Start-Process -FilePath kubectl -PassThru -RedirectStandardOutput $log -RedirectStandardError $errors -ArgumentList @(
+        '-n', $Namespace, 'port-forward', '--address', '127.0.0.1', "service/$Service", "${port}:$RemotePort")
+    for ($attempt = 1; "$(Get-Content -Raw -Path $log)" -notmatch 'Forwarding from'; $attempt++) {
+        if ($forward.Process.HasExited -or $attempt -ge 60) {
+            throw "kubectl port-forward vers $Service n'a pas démarré. $(Get-Content -Raw -Path $errors)"
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    "http://127.0.0.1:$port"
 }
 
 # The answer to request $Id in an MCP body: plain JSON, or the data lines of an
@@ -138,13 +185,15 @@ Write-Information "Abonnement courant : $($account.Name)" -InformationAction Con
 $target = Get-PlatformTarget -Prefix $Prefix
 
 $scope = Get-TerraformOutput 'gateway_scope'
-$null = Initialize-Terraform -Platform
-$outputs = (Invoke-Terraform -Platform -Arguments 'output', '-json') -join "`n" | ConvertFrom-Json -AsHashtable
-$published = @(if ($outputs -and $outputs['published_models']) { $outputs['published_models']['value'] })
+$outputs = Get-PlatformOutput
+$published = @($outputs['published_models'] | Where-Object { $_ })
 $light = $published | Where-Object { $_ -like 'gpt-light*' } | Select-Object -First 1
 # Empty when kagent is disabled: no MCP check then.
-$agents = @(if ($outputs -and $outputs['agents']) { $outputs['agents']['value'] })
+$agents = @($outputs['agents'] | Where-Object { $_ })
 $agent = if ('platform-guide' -in $agents) { 'platform-guide' } else { $agents | Select-Object -First 1 }
+# Absent from the outputs when the component is not there: no check then.
+$localModel = $outputs['local_model_published_name']
+$scalewayModel = $outputs['scaleway_published_name']
 if (-not $published) {
     throw "Aucun modèle dans la sortie published_models de terraform/platform. Déployez la plateforme avec deploy-platform.ps1."
 }
@@ -156,29 +205,13 @@ try {
 } catch { $tokenFailure = "$_" }
 
 $kubeconfig = [IO.Path]::GetTempFileName()
-$forwardLog = [IO.Path]::GetTempFileName()
-$forwardErrors = [IO.Path]::GetTempFileName()
 $previousKubeconfig = $env:KUBECONFIG
-$forward = $null
+$script:forwards = [Collections.Generic.List[object]]::new()
 try {
     $env:KUBECONFIG = $kubeconfig
     $null = Invoke-Az aks get-credentials --resource-group $target.ResourceGroup --name $target.Cluster --admin --file $kubeconfig --overwrite-existing
 
-    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-    $listener.Start()
-    $port = $listener.LocalEndpoint.Port
-    $listener.Stop()
-    $script:baseUrl = "http://127.0.0.1:$port"
-
-    # kubectl reads KUBECONFIG, which it inherits.
-    $forward = Start-Process -FilePath kubectl -PassThru -RedirectStandardOutput $forwardLog -RedirectStandardError $forwardErrors -ArgumentList @(
-        '-n', 'agentgateway-system', 'port-forward', '--address', '127.0.0.1', 'service/ai-gateway', "${port}:80")
-    for ($attempt = 1; "$(Get-Content -Raw -Path $forwardLog)" -notmatch 'Forwarding from'; $attempt++) {
-        if ($forward.HasExited -or $attempt -ge 60) {
-            throw "kubectl port-forward vers ai-gateway n'a pas démarré. $(Get-Content -Raw -Path $forwardErrors)"
-        }
-        Start-Sleep -Milliseconds 500
-    }
+    $script:baseUrl = Open-Forward 'agentgateway-system' 'ai-gateway' 80
 
     Write-Check 'GET /v1/models sans jeton répond 401' {
         $status = (Send-Request '/v1/models').Status
@@ -243,19 +276,77 @@ try {
             if ($dump -is [Collections.IDictionary] -and $dump['id'] -and $dump['id'] -eq $task['task_id']) { 'tâche terminée sans réponse' }
         }
     }
+    if ($localModel -and $outputs['gpu_enabled']) {
+        $withToken["chat/completions sur $localModel, GPU allumé, répond 200"] = {
+            $status = (Send-Request '/v1/chat/completions' -Authenticated -Model $localModel).Status
+            if ($status -eq 503) { return 'réponse 503 : le modèle se charge encore, ou gpu-start.ps1 a échoué' }
+            if ($status -ne 200) { "réponse $status" }
+        }
+    } elseif ($localModel) {
+        $withToken["chat/completions sur $localModel, GPU éteint, répond 503 local_model_stopped"] = {
+            $response = Send-Request '/v1/chat/completions' -Authenticated -Model $localModel
+            $code = "$(try { $response.Json['error']['code'] } catch { '' })"
+            if ($response.Status -ne 503 -or $code -ne 'local_model_stopped') { "réponse $($response.Status) $code" }
+        }
+    }
+    if ($scalewayModel) {
+        $withToken["chat/completions sur $scalewayModel répond 200"] = {
+            $status = (Send-Request '/v1/chat/completions' -Authenticated -Model $scalewayModel).Status
+            if ($status -in 401, 403) {
+                return "réponse $status : Scaleway refuse la clé. Le secret scaleway-api-key de Key Vault contient sans doute encore la valeur d'attente (une nouvelle clé met jusqu'à une heure à arriver)"
+            }
+            if ($status -ne 200) { "réponse $status" }
+        }
+    }
     foreach ($check in $withToken.GetEnumerator()) {
         if ($tokenFailure) { Write-Check $check.Key { 'pas de jeton' } }
         else { Write-Check $check.Key $check.Value }
     }
+
+    # After the calls above, which the gateway counts.
+    if ($outputs['monitoring_enabled']) {
+        Write-Check 'Prometheus a au moins une série agentgateway_requests_total' {
+            $prometheus = Open-Forward 'monitoring' 'kps-kube-prometheus-stack-prometheus' 9090
+            # A new series appears at the next scrape, 30 seconds apart.
+            for ($attempt = 1; $attempt -le 7; $attempt++) {
+                if ($attempt -gt 1) { Start-Sleep -Seconds 10 }
+                $response = Send-Request '/api/v1/query?query=count(agentgateway_requests_total)' -BaseUrl $prometheus
+                if ($response.Status -ne 200) { return "réponse $($response.Status)" }
+                foreach ($series in $response.Json['data']['result']) { if ([double]$series['value'][1] -gt 0) { return } }
+            }
+            'aucune série : Prometheus ne collecte pas la passerelle'
+        }
+    }
+
+    foreach ($publicHost in $outputs['grafana_host'], $outputs['registry_host']) {
+        if (-not $publicHost) { continue }
+        Write-Check "https://$publicHost/ sans session redirige vers la connexion" {
+            $response = Send-PublicRequest "https://$publicHost/"
+            if ($response.Status -notin 301, 302, 303, 307, 308) { return "réponse $($response.Status)" }
+            # The address holds the tenant and the state of the sign-in: not displayed.
+            if ($response.Location -notmatch '^https://login\.microsoftonline\.com/') { 'redirection ailleurs que vers Entra ID' }
+        }
+    }
+    if ($outputs['registry_host']) {
+        # The registry has no authentication of its own. Without a body, nothing is
+        # written even if the request got through.
+        Write-Check "POST https://$($outputs['registry_host'])/v0/apply sans session est refusé" {
+            $status = (Send-PublicRequest "https://$($outputs['registry_host'])/v0/apply" 'Post').Status
+            if ($status -ge 200 -and $status -le 299) { "réponse $status, l'écriture dans le registre est ouverte à tous" }
+        }
+    }
 } finally {
-    if ($forward) {
-        Stop-Process -Id $forward.Id -Force -ErrorAction Ignore
-        # Windows keeps the log files open until the process is gone.
-        Wait-Process -Id $forward.Id -Timeout 5 -ErrorAction Ignore
+    foreach ($forward in $script:forwards) {
+        if ($forward.Process) {
+            Stop-Process -Id $forward.Process.Id -Force -ErrorAction Ignore
+            # Windows keeps the log files open until the process is gone.
+            Wait-Process -Id $forward.Process.Id -Timeout 5 -ErrorAction Ignore
+        }
+        Remove-Item -Path $forward.Files -Force -ErrorAction Ignore
     }
     $env:KUBECONFIG = $previousKubeconfig
     # The kubeconfig holds the admin certificate of the cluster.
-    Remove-Item -Path $kubeconfig, $forwardLog, $forwardErrors -Force -ErrorAction Ignore
+    Remove-Item -Path $kubeconfig -Force -ErrorAction Ignore
 }
 
 if ($script:failed) { exit 1 }

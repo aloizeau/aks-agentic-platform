@@ -47,16 +47,6 @@ function Invoke-Check([string]$Check, [scriptblock]$Body) {
     catch { Add-Result 'Échec' $Check (("$_" -split "`n")[0]) }
 }
 
-# A file of the root module without its comments, or nothing when it is absent.
-function Get-TerraformText([string]$File) {
-    $path = Join-Path $PSScriptRoot '..' 'terraform' $File
-    if (-not (Test-Path $path)) { return }
-    # Windows line endings would hide the end of a line from the next pattern.
-    $text = (Get-Content -Raw $path) -replace '\r\n?', "`n"
-    # Comments go first: a commented fallback is not an override.
-    $text -replace '(?m)(#|//)[^"\r\n]*(?:"[^"\r\n]*"[^"\r\n]*)*$', ''
-}
-
 # The models Terraform will deploy: the model_deployments block of
 # terraform.tfvars when it has one, else the default of variables.tf.
 function Get-ModelDeployment {
@@ -123,14 +113,29 @@ Invoke-Check 'Kubernetes 1.37' {
 Invoke-Check 'Quota vCPU' {
     $usage = @(Get-AzJson vm list-usage --location $Location)
     $families = @(
-        @{ Name = 'standardDASv5Family'; Needed = 12; Status = 'Échec' }
-        @{ Name = 'standardNVADSA10v5Family'; Needed = 36; Status = 'Avertissement' }
+        @{ Name = 'standardDASv5Family'; Needed = 12 }
+        # The total of the region, which applies on top of the family quotas.
+        @{ Name = 'cores'; Needed = 12 }
     )
     foreach ($family in $families) {
         $line = $usage | Where-Object { $_['name']['value'] -eq $family.Name } | Select-Object -First 1
         $free = if ($line) { [int]$line['limit'] - [int]$line['currentValue'] } else { 0 }
-        $status = if ($free -ge $family.Needed) { 'OK' } else { $family.Status }
+        $status = if ($free -ge $family.Needed) { 'OK' } else { 'Échec' }
         Add-Result $status "Quota $($family.Name)" "$free vCPU libres, $($family.Needed) nécessaires"
+    }
+}
+
+# Blocking only when the GPU is on: the platform runs without it.
+Invoke-Check 'GPU' {
+    $gpu = Get-GpuSetting
+    $pools = @()
+    try { $pools = @(Get-GpuPool -ResourceGroup "rg-$Prefix" -Cluster "aks-$Prefix") }
+    catch { Write-Verbose "Pas encore de cluster : $_" }
+    # 12: the nodes of the cluster, as above.
+    foreach ($check in Get-GpuCheck -Location $Location -InstanceType $gpu.InstanceType -Pools $pools -OtherVcpu 12) {
+        $status = if ($check.Ok) { 'OK' } elseif ($gpu.Enabled) { 'Échec' } else { 'Avertissement' }
+        $note = if ($check.Ok -or $gpu.Enabled) { '' } else { ' (seulement pour gpu-start.ps1)' }
+        Add-Result $status $check.Check "$($check.Detail)$note"
     }
 }
 
@@ -178,7 +183,7 @@ Invoke-Check 'Modèles Foundry' {
 # are downloaded, but the cluster pulls the images itself: for those, the probe
 # only detects a registry that is down or blocked on this network.
 # registry-1.docker.io is the API host of docker.io.
-foreach ($registry in 'quay.io', 'ghcr.io', 'registry.librechat.ai', 'cr.agentgateway.dev', 'registry-1.docker.io') {
+foreach ($registry in 'quay.io', 'ghcr.io', 'registry.librechat.ai', 'cr.agentgateway.dev', 'registry-1.docker.io', 'mcr.microsoft.com') {
     $status = 0
     try { $status = [int](Invoke-WebRequest -Uri "https://$registry/v2/" -TimeoutSec 5 -SkipHttpErrorCheck).StatusCode }
     catch { Write-Verbose "$registry : $_" }

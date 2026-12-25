@@ -10,6 +10,9 @@ $PSNativeCommandUseErrorActionPreference = $false
 $script:terraformDirectory = Join-Path $PSScriptRoot '..' 'terraform'
 # The cluster platform: a second root module, with its own state.
 $script:platformDirectory = Join-Path $script:terraformDirectory 'platform'
+# Written by gpu-start.ps1 and gpu-stop.ps1 only. Terraform reads it after
+# terraform.tfvars, so deploy-platform.ps1 keeps the GPU as they left it.
+$script:gpuFlagFile = Join-Path $script:platformDirectory 'gpu.auto.tfvars'
 
 # Filled by Confirm-Subscription: values replaced in everything displayed, and
 # the subscription every later az call is pinned to.
@@ -61,7 +64,10 @@ function Invoke-External {
                 $argument
             })
         $detail = if ($Show) { '' } else { "`n" + (@($failure) + @($output) -join "`n") }
-        throw (Protect-Text "Échec (code $LASTEXITCODE) : $Tool $($words -join ' ')$detail")
+        $exception = [InvalidOperationException]::new((Protect-Text "Échec (code $LASTEXITCODE) : $Tool $($words -join ' ')$detail"))
+        # For Test-ApplyStarted: the message of a displayed command leaves it out.
+        if ($Show) { $exception.Data['Output'] = Protect-Text ($output -join "`n") }
+        throw $exception
     }
     if (-not $Show) { $output }
 }
@@ -80,6 +86,9 @@ function Add-Subscription([object[]]$Arguments) {
 function Invoke-Az { Invoke-External -Tool az -Arguments (Add-Subscription $args) }
 
 function Invoke-Kubectl { Invoke-External -Tool kubectl -Arguments $args -Show }
+
+# Invoke-Kubectl displays; this one returns.
+function Get-KubectlOutput { Invoke-External -Tool kubectl -Arguments $args }
 
 # Runs Terraform in the Azure root module, or in the platform root with
 # -Platform. -Show displays the output as it comes.
@@ -130,6 +139,26 @@ function Get-TerraformOutput {
     (Invoke-Terraform -Arguments 'output', '-raw', $Name) -join "`n"
 }
 
+# The outputs of the platform root, by name. Terraform leaves out those that are
+# null: a missing key means the component is not there.
+function Get-PlatformOutput {
+    $null = Initialize-Terraform -Platform
+    $outputs = (Invoke-Terraform -Platform -Arguments 'output', '-json') -join "`n" | ConvertFrom-Json -AsHashtable
+    $values = @{}
+    if ($outputs) { foreach ($name in $outputs.Keys) { $values[$name] = $outputs[$name]['value'] } }
+    $values
+}
+
+# A file under terraform/ without its comments, or nothing when it is absent.
+function Get-TerraformText([string]$File) {
+    $path = Join-Path $script:terraformDirectory $File
+    if (-not (Test-Path $path)) { return }
+    # Windows line endings would hide the end of a line from the next pattern.
+    $text = (Get-Content -Raw $path) -replace '\r\n?', "`n"
+    # Comments go first: a commented fallback is not an override.
+    $text -replace '(?m)(#|//)[^"\r\n]*(?:"[^"\r\n]*"[^"\r\n]*)*$', ''
+}
+
 function Assert-ResourceGroupOwned {
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Prefix)
 
@@ -170,14 +199,43 @@ function Get-PlanChange {
     }
 }
 
-# Says what a plan does, and refuses a destruction without -AllowDestroy.
+# The variables a saved plan was made with, defaults included.
+function Get-PlanVariable {
+    param([Parameter(Mandatory)][string]$PlanFile, [switch]$Platform)
+
+    $plan = (Invoke-Terraform -Arguments 'show', '-json', $PlanFile -Platform:$Platform) -join "`n" |
+        ConvertFrom-Json -AsHashtable
+    $values = @{}
+    if ($plan['variables']) { foreach ($name in $plan['variables'].Keys) { $values[$name] = $plan['variables'][$name]['value'] } }
+    $values
+}
+
+# Whether a failed 'terraform apply -Show' had begun to change something: it
+# prints one such line before each change.
+function Test-ApplyStarted {
+    param([Parameter(Mandatory)][Management.Automation.ErrorRecord]$Failure)
+
+    "$($Failure.Exception.Data['Output'])" -match ': (Creating|Modifying|Destroying)\.\.\.'
+}
+
+# Says what a plan does, and refuses a destruction without -AllowDestroy. With
+# -Only, the listed addresses may be destroyed, not replaced, and nothing else.
 function Assert-PlanDestroyAllowed {
-    param([object[]]$Changes, [switch]$AllowDestroy)
+    param([object[]]$Changes, [switch]$AllowDestroy, [AllowEmptyCollection()][string[]]$Only)
 
     $destroyed = @($Changes | Where-Object { $_.Actions -contains 'delete' })
     $created = @($Changes | Where-Object { $_.Actions -contains 'create' -and $_.Actions -notcontains 'delete' })
     $updated = @($Changes | Where-Object { $_.Actions -contains 'update' })
     Write-Information "Plan : $($created.Count) à créer, $($updated.Count) à modifier, $($destroyed.Count) à détruire ou remplacer." -InformationAction Continue
+
+    if ($PSBoundParameters.ContainsKey('Only')) {
+        $refused = @($destroyed | Where-Object { $_.Address -notin $Only -or $_.Actions -contains 'create' })
+        if ($refused) {
+            $list = ($refused | ForEach-Object Address) -join "`n  "
+            throw "Refus : ce script ne détruit ni ne remplace ces ressources, que le plan touche :`n  $list`nCe changement ne vient pas du GPU : relisez-le et appliquez-le avec deploy-platform.ps1, puis relancez ce script."
+        }
+        return
+    }
 
     if ($destroyed -and -not $AllowDestroy) {
         # ForEach-Object: on an array, .Address is a method of the array itself.
@@ -233,6 +291,105 @@ function Get-PlatformTarget {
     [pscustomobject]@{ ResourceGroup = $resourceGroup; Cluster = $cluster }
 }
 
+# What this workstation asks Terraform for: gpu.auto.tfvars wins over
+# terraform.tfvars, which wins over the default.
+function Get-GpuSetting {
+    $setting = @{ Enabled = 'false'; InstanceType = $null }
+    foreach ($file in 'platform/terraform.tfvars', 'platform/gpu.auto.tfvars') {
+        $text = Get-TerraformText $file
+        if ($text -match '(?m)^\s*gpu_enabled\s*=\s*(true|false)\b') { $setting.Enabled = $Matches[1] }
+        if ($text -match '(?m)^\s*gpu_instance_type\s*=\s*"([^"]+)"') { $setting.InstanceType = $Matches[1] }
+    }
+    if (-not $setting.InstanceType) {
+        $setting.InstanceType = [regex]::Match("$(Get-TerraformText 'platform/variables.tf')",
+            '(?s)variable\s+"gpu_instance_type".*?\bdefault\s*=\s*"([^"]+)"').Groups[1].Value
+    }
+    [pscustomobject]@{ Enabled = $setting.Enabled -eq 'true'; InstanceType = $setting.InstanceType }
+}
+
+# Writes gpu.auto.tfvars and returns what it held, null when it did not exist:
+# what Restore-GpuFlag takes.
+function Set-GpuFlag {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'The plan shown under -WhatIf needs the file; the caller restores it.')]
+    param([Parameter(Mandatory)][bool]$Enabled)
+
+    $previous = if (Test-Path $script:gpuFlagFile) { [IO.File]::ReadAllText($script:gpuFlagFile) }
+    [IO.File]::WriteAllText($script:gpuFlagFile, "gpu_enabled = $($Enabled.ToString().ToLowerInvariant())`n")
+    $previous
+}
+
+function Restore-GpuFlag {
+    param([AllowNull()][object]$Content)
+
+    if ($null -eq $Content) { Remove-Item -Path $script:gpuFlagFile -ErrorAction Ignore -WhatIf:$false -Confirm:$false }
+    else { [IO.File]::WriteAllText($script:gpuFlagFile, $Content) }
+}
+
+# The node pools KAITO created: they carry the label of their Workspace. As long
+# as there is one, its VM is billed, whatever became of the Workspace.
+function Get-GpuPool {
+    param([Parameter(Mandatory)][string]$ResourceGroup, [Parameter(Mandatory)][string]$Cluster)
+
+    Get-AzJson aks nodepool list --resource-group $ResourceGroup --cluster-name $Cluster |
+        Where-Object { $_['nodeLabels'] -and $_['nodeLabels'].Keys -contains 'kaito.sh/workspace' }
+}
+
+# Whether the subscription can create the GPU node: the size is offered to it in
+# the region, and both quotas have room, for the VM family and for the region.
+# None of this guarantees that Azure has a free machine. $Pools: the GPU pools
+# already there, whose VM is what uses the quota.
+function Get-GpuCheck {
+    param(
+        [Parameter(Mandatory)][string]$Location,
+        [Parameter(Mandatory)][string]$InstanceType,
+        [object[]]$Pools,
+        # vCPU the caller needs in the region besides the GPU node.
+        [int]$OtherVcpu = 0
+    )
+
+    # --size is a partial match, and --all adds the sizes the subscription cannot use.
+    $sku = Get-AzJson vm list-skus --location $Location --resource-type virtualMachines --size $InstanceType --all |
+        Where-Object { $_['name'] -eq $InstanceType } | Select-Object -First 1
+    $refusal = if (-not $sku) { 'non proposée' }
+    else {
+        $zones = @($sku['locationInfo'] | ForEach-Object { if ($_) { $_['zones'] } } | Where-Object { $_ })
+        foreach ($restriction in $sku['restrictions']) {
+            # Refused in some zones only: the pool can use another one.
+            $refusedZones = @(if ($restriction['restrictionInfo']) { $restriction['restrictionInfo']['zones'] })
+            if ($restriction['type'] -eq 'Zone' -and ($zones | Where-Object { $_ -notin $refusedZones })) { continue }
+            "refusée à cet abonnement ($($restriction['reasonCode']))"
+            break
+        }
+    }
+    [pscustomobject]@{
+        Check  = "Taille GPU $InstanceType"
+        Ok     = -not $refusal
+        Detail = "$(if ($refusal) { $refusal } else { 'proposée' }) dans $Location"
+    }
+
+    $family = 'standardNVADSA10v5Family'
+    $needed = 36
+    if ($sku) {
+        if ($sku['family']) { $family = $sku['family'] }
+        $vcpu = $sku['capabilities'] | Where-Object { $_ -and $_['name'] -eq 'vCPUs' } | Select-Object -First 1
+        if ($vcpu) { $needed = [int]$vcpu['value'] }
+    }
+    $usage = if (-not $Pools) { @(Get-AzJson vm list-usage --location $Location) }
+    $quotas = @(
+        @{ Label = "Quota $family"; Name = $family; Needed = $needed }
+        @{ Label = 'Quota régional avec le GPU'; Name = 'cores'; Needed = $needed + $OtherVcpu }
+    )
+    foreach ($quota in $quotas) {
+        if ($Pools) {
+            [pscustomobject]@{ Check = $quota.Label; Ok = $true; Detail = 'le nœud GPU existe déjà' }
+            continue
+        }
+        $line = $usage | Where-Object { $_['name']['value'] -eq $quota.Name } | Select-Object -First 1
+        $free = if ($line) { [int]$line['limit'] - [int]$line['currentValue'] } else { 0 }
+        [pscustomobject]@{ Check = $quota.Label; Ok = $free -ge $quota.Needed; Detail = "$free vCPU libres, $($quota.Needed) nécessaires" }
+    }
+}
+
 # True when nothing of the platform is deployed. Fails closed: a state that
 # cannot be read counts as not empty.
 function Test-PlatformStateEmpty {
@@ -266,4 +423,6 @@ function Get-MissingResourceProvider {
 
 Export-ModuleMember -Function Invoke-Az, Invoke-Kubectl, Invoke-Terraform, Get-AzJson, Confirm-Subscription,
 Assert-Tool, Get-TerraformOutput, Assert-ResourceGroupOwned, Get-PlanChange, Get-MissingResourceProvider,
-Initialize-Terraform, Assert-PlanDestroyAllowed, Get-ClusterPowerState, Get-PlatformTarget, Test-PlatformStateEmpty
+Initialize-Terraform, Assert-PlanDestroyAllowed, Get-ClusterPowerState, Get-PlatformTarget, Test-PlatformStateEmpty,
+Get-KubectlOutput, Get-PlatformOutput, Get-TerraformText, Get-PlanVariable, Test-ApplyStarted,
+Get-GpuSetting, Set-GpuFlag, Restore-GpuFlag, Get-GpuPool, Get-GpuCheck

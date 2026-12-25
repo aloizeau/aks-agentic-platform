@@ -2,7 +2,11 @@
 
 <#
 .SYNOPSIS
-Stops the cluster and the PostgreSQL server to reduce costs. Nothing is deleted.
+Stops the cluster and the PostgreSQL server to reduce costs. Nothing is deleted, except the GPU node.
+
+.DESCRIPTION
+When the GPU is on, runs gpu-stop.ps1 first, which asks its own question, and
+does not stop the cluster if a GPU pool remains.
 
 .EXAMPLE
 ./scripts/stop.ps1 -SubscriptionId <id> -WhatIf
@@ -30,11 +34,20 @@ Assert-ResourceGroupOwned $resourceGroup $Prefix
 $cluster = "aks-$Prefix"
 $server = "psql-$Prefix"
 
+function Test-GpuOn {
+    (Get-GpuSetting).Enabled -or @(Get-GpuPool -ResourceGroup $resourceGroup -Cluster $cluster).Count -gt 0
+}
+
 # A KAITO GPU pool is removed with its Workspace, which needs a running cluster.
-$gpuPools = @(Get-AzJson aks nodepool list --resource-group $resourceGroup --cluster-name $cluster |
-        Where-Object { $_['nodeLabels'] -and $_['nodeLabels'].Keys -contains 'kaito.sh/workspace' })
-if ($gpuPools) {
-    throw "Coupez d'abord le GPU : un pool porte le label kaito.sh/workspace (supprimez le Workspace KAITO avec le script du plan 4), puis relancez stop.ps1."
+if (Test-GpuOn) {
+    $parameters = @{ SubscriptionId = $SubscriptionId; Prefix = $Prefix }
+    foreach ($name in 'Confirm', 'WhatIf') { if ($PSBoundParameters.ContainsKey($name)) { $parameters[$name] = $PSBoundParameters[$name] } }
+    & (Join-Path $PSScriptRoot 'gpu-stop.ps1') @parameters
+
+    # Checked again: the answer to its question may have been no.
+    if (-not $WhatIfPreference -and (Test-GpuOn)) {
+        throw "Refus : le GPU est encore allumé, et facturé. Éteignez-le avec gpu-stop.ps1, puis relancez stop.ps1. Rien d'autre n'a été arrêté."
+    }
 }
 
 if (-not $PSCmdlet.ShouldProcess("abonnement $($account.Name)", "Arrêter le cluster $cluster et le serveur PostgreSQL $server")) {

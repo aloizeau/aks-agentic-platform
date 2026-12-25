@@ -18,6 +18,21 @@ output "monitoring_enabled" {
   value       = var.monitoring_enabled
 }
 
+output "grafana_host" {
+  description = "Public host name of Grafana, behind the Entra ID sign-in. null when it has none."
+  value       = try(local.uis["grafana"].host, null)
+}
+
+output "registry_host" {
+  description = "Public host name of the registry, behind the Entra ID sign-in. null when it has none."
+  value       = try(local.uis["registry"].host, null)
+}
+
+output "scaleway_published_name" {
+  description = "Name callers send for the Scaleway model. null without scaleway_model."
+  value       = try(local.scaleway_models[0].publishedName, null)
+}
+
 output "gpu_enabled" {
   description = "Whether the GPU node is asked for."
   value       = var.gpu_enabled
