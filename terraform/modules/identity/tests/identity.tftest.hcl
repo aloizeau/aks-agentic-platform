@@ -139,6 +139,16 @@ run "workload_identities" {
 run "additional_federations" {
   command = plan
 
+  # The ID of an identity is computed: give db-prep, the PostgreSQL
+  # administrator, a known one to prove which identity the federation is on.
+  override_resource {
+    target          = azurerm_user_assigned_identity.workload["db-prep"]
+    override_during = plan
+    values = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-agtevt/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-agtevt-db-prep"
+    }
+  }
+
   assert {
     condition = { for k, f in azurerm_federated_identity_credential.additional : k => "${f.name} ${f.subject}" } == {
       "db-prep-agentregistry" = "fic-db-prep-agentregistry system:serviceaccount:agentregistry:db-prep"
@@ -155,6 +165,10 @@ run "additional_federations" {
   assert {
     condition     = azurerm_federated_identity_credential.workload["db-prep"].name == "fic-db-prep"
     error_message = "The existing db-prep federation must keep its name."
+  }
+  assert {
+    condition     = azurerm_federated_identity_credential.additional["db-prep-agentregistry"].user_assigned_identity_id == azurerm_user_assigned_identity.workload["db-prep"].id
+    error_message = "The additional federation must be attached to the db-prep identity."
   }
   assert {
     condition = output.federated_subjects["db-prep"] == toset([
