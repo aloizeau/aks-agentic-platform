@@ -1,0 +1,27 @@
+{{- with .Values.local }}
+{{- if .stopped }}
+# The model stays published while its GPU is off: the gateway answers in its place,
+# after it has checked the token and the limits. No other model answers instead.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: local-model-off
+  namespace: {{ $.Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: models
+  traffic:
+    directResponse:
+      conditional:
+        - condition: {{ printf "llm.requestModel == %q" .publishedName | quote }}
+          policy:
+            status: 503
+            headers:
+              # A CEL string literal, hence the inner quotes.
+              - name: content-type
+                value: "'application/json'"
+            body: '{"error":{"message":"Le modèle local est arrêté. Lancez gpu-start.ps1.","type":"server_error","code":"local_model_stopped"}}'
+{{- end }}
+{{- end }}

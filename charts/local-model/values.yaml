@@ -1,0 +1,24 @@
+# terraform/platform/local-model.tf sets every value. The defaults below are the
+# real names, so that "helm lint" and "helm template" run on the chart alone.
+
+workspace:
+  # Also the name of the Deployment and of the Service KAITO creates.
+  name: phi-4-mini
+  # Size of the GPU node, a paid VM. KAITO refuses to change it, or the preset, on
+  # an existing Workspace: turn the GPU off, then on again.
+  instanceType: Standard_NV36ads_A10_v5
+  preset: phi-4-mini-instruct
+  # Tokens per request, prompt and answer. Absent: KAITO measures, when the model
+  # starts, the longest that fits in the GPU.
+  # maxModelLen: 8192
+
+# Who may call the model: nothing on this port asks for a token.
+callers:
+  gatewayNamespace: agentgateway-system
+  gatewayName: ai-gateway
+
+# true: also let Prometheus in, and declare the model to it. Needs the CRDs of
+# kube-prometheus-stack.
+monitoring:
+  enabled: false
+  namespace: monitoring

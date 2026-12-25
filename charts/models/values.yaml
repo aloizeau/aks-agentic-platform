@@ -9,7 +9,9 @@ foundry:
   models: []
 
 # A self-hosted OpenAI-compatible server. When enabled: name, publishedName,
-# baseUrl and servedModel (the model name the server expects).
+# baseUrl and servedModel (the model name the server expects). With stopped: true
+# the model stays published, and the gateway answers 503 with a message in its
+# place.
 local:
   enabled: false
 

@@ -1,0 +1,12 @@
+{{- if .Values.workspace.maxModelLen -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "local-model.configName" .Values.workspace }}
+  namespace: {{ .Release.Namespace }}
+data:
+  # The key is imposed by KAITO; "vllm" holds flags of the engine.
+  inference_config.yaml: |
+    vllm:
+      max-model-len: {{ int64 .Values.workspace.maxModelLen }}
+{{- end }}

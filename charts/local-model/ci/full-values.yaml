@@ -1,0 +1,5 @@
+# Fake values: the optional parts, a context length and the monitoring.
+workspace:
+  maxModelLen: 8192
+monitoring:
+  enabled: true

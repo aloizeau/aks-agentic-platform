@@ -1,0 +1,105 @@
+suite: KAITO Workspace
+release:
+  name: local-model
+  namespace: local-model-test
+set:
+  workspace:
+    name: phi-test
+    instanceType: Standard_NVtest_v5
+    preset: preset-test
+tests:
+  # The kind has no "spec": the whole object, so that nothing can slip in.
+  - it: asks for one GPU node and serves the preset on it
+    template: workspace.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Workspace
+      - isAPIVersion:
+          of: kaito.sh/v1beta1
+      - notExists:
+          path: spec
+      - equal:
+          path: metadata
+          value:
+            name: phi-test
+            namespace: local-model-test
+      - equal:
+          path: resource
+          value:
+            count: 1
+            instanceType: Standard_NVtest_v5
+            labelSelector:
+              matchLabels:
+                apps: phi-test
+      - equal:
+          path: inference
+          value:
+            preset:
+              name: preset-test
+
+  - it: brings no settings by default
+    template: configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # KAITO reads the settings only when the name of the ConfigMap changes.
+  - it: names the settings after the context length
+    template: workspace.yaml
+    set:
+      workspace.maxModelLen: 32768
+    asserts:
+      - equal:
+          path: inference
+          value:
+            preset:
+              name: preset-test
+            config: phi-test-context-32768
+
+  - it: caps the context length of the engine
+    template: configmap.yaml
+    set:
+      # Over 999999, Helm would print 1e+06 without int64.
+      workspace.maxModelLen: 1048576
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: metadata
+          value:
+            name: phi-test-context-1048576
+            namespace: local-model-test
+      - equal:
+          path: data
+          value:
+            inference_config.yaml: |
+              vllm:
+                max-model-len: 1048576
+
+  - it: refuses a name that KAITO could not give to its Services
+    template: workspace.yaml
+    set:
+      workspace.name: Phi-4-mini
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/workspace/name'"
+
+  - it: refuses a VM size without a GPU
+    template: workspace.yaml
+    set:
+      workspace.instanceType: Standard_D4as_v5
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/workspace/instanceType'"
+
+  - it: refuses a context length of zero
+    template: workspace.yaml
+    set:
+      workspace.maxModelLen: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/workspace/maxModelLen'"

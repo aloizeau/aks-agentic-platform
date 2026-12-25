@@ -17,9 +17,17 @@ locals {
     }
   ]
 
-  # A list of zero or one model: the variable is null when there is none.
+  # The model of KAITO, whether its GPU is on or off, else the one of local_model.
+  # The variables do not accept both.
+  local_model = var.kaito_model == null ? var.local_model : {
+    name         = var.kaito_model.name
+    base_url     = local.kaito_base_url
+    served_model = var.kaito_model.served_model
+  }
+
+  # A list of zero or one model: null when there is none.
   local_models = [
-    for m in [var.local_model] : {
+    for m in [local.local_model] : {
       name          = trim(replace(lower("${m.name}-local-gpu"), "/[^a-z0-9]+/", "-"), "-")
       publishedName = format(var.model_label_format, m.name, "local-gpu")
       baseUrl       = m.base_url
@@ -52,7 +60,7 @@ locals {
   # or Scaleway model. A Foundry alias wins over the same name elsewhere.
   published_name_by_alias = merge(
     { for m in [var.scaleway_model] : m.name => local.scaleway_models[0].publishedName if m != null },
-    { for m in [var.local_model] : m.name => local.local_models[0].publishedName if m != null },
+    { for m in [local.local_model] : m.name => local.local_models[0].publishedName if m != null },
     { for i, alias in local.foundry_aliases : alias => local.foundry_models[i].publishedName },
   )
 }
@@ -61,7 +69,7 @@ resource "helm_release" "models" {
   name      = "models"
   namespace = local.gateway_namespace
   chart     = "${path.module}/../../charts/models"
-  version   = "0.1.0"
+  version   = "0.2.0"
 
   values = [yamlencode({
     foundry = {
@@ -69,7 +77,12 @@ resource "helm_release" "models" {
       projectName  = local.azure.foundry_project_name
       models       = local.foundry_models
     }
-    local    = merge({ enabled = length(local.local_models) > 0 }, local.local_models...)
+    local = merge(
+      { enabled = length(local.local_models) > 0 },
+      # GPU off: the gateway answers in place of the model.
+      { for name, value in { stopped = !var.gpu_enabled } : name => value if var.kaito_model != null },
+      local.local_models...
+    )
     scaleway = merge({ enabled = length(local.scaleway_models) > 0 }, local.scaleway_models...)
   })]
 

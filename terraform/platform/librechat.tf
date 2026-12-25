@@ -128,7 +128,7 @@ resource "helm_release" "librechat" {
   lifecycle {
     precondition {
       condition     = length(local.published_models) > 0
-      error_message = "LibreChat needs at least one published model: enable a Foundry deployment in phase 1, or set local_model or scaleway_model."
+      error_message = "LibreChat needs at least one published model: enable a Foundry deployment in phase 1, or set kaito_model, local_model or scaleway_model."
     }
   }
 }

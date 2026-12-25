@@ -17,3 +17,23 @@ output "monitoring_enabled" {
   description = "Whether Prometheus and Grafana are installed."
   value       = var.monitoring_enabled
 }
+
+output "gpu_enabled" {
+  description = "Whether the GPU node is asked for."
+  value       = var.gpu_enabled
+}
+
+output "kaito_workspace" {
+  description = "Name of the KAITO Workspace while the GPU is on, and of its Service. null without kaito_model."
+  value       = local.kaito_workspace
+}
+
+output "local_model_namespace" {
+  description = "Namespace of the KAITO Workspace. null without kaito_model."
+  value       = var.kaito_model == null ? null : local.local_model_namespace
+}
+
+output "local_model_published_name" {
+  description = "Name callers send for the model KAITO serves, GPU on or off. null without kaito_model."
+  value       = var.kaito_model == null ? null : local.local_models[0].publishedName
+}

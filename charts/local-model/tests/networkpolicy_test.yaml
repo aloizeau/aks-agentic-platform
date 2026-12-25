@@ -1,0 +1,74 @@
+suite: Network policy of the local model
+release:
+  name: local-model
+  namespace: local-model-test
+templates:
+  - networkpolicy.yaml
+set:
+  workspace.name: phi-test
+  callers:
+    gatewayNamespace: gateway-test
+    gatewayName: proxy-test
+  monitoring:
+    enabled: true
+    namespace: monitoring-test
+tests:
+  # In "from", a namespace and a pod selector of one entry must both match. No
+  # egress rule: the pod downloads the model.
+  - it: only the internal gateway and the monitoring reach the model
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: NetworkPolicy
+      - isAPIVersion:
+          of: networking.k8s.io/v1
+      - equal:
+          path: metadata.namespace
+          value: local-model-test
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                kaito.sh/workspace: phi-test
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: gateway-test
+                    podSelector:
+                      matchLabels:
+                        gateway.networking.k8s.io/gateway-name: proxy-test
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: monitoring-test
+                ports:
+                  - protocol: TCP
+                    port: 5000
+
+  - it: only the internal gateway reaches the model without monitoring
+    set:
+      monitoring.enabled: false
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: gateway-test
+                  podSelector:
+                    matchLabels:
+                      gateway.networking.k8s.io/gateway-name: proxy-test
+              ports:
+                - protocol: TCP
+                  port: 5000
+
+  - it: refuses an empty gateway name, whose selector would match nothing
+    set:
+      callers.gatewayName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/callers/gatewayName'"

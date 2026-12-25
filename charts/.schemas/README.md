@@ -46,6 +46,20 @@ charts/.schemas/fetch-monitoring.sh
 
 The tag is the `appVersion` of the kube-prometheus-stack chart: for a new version, change it and the checksums in the script, and the version in `terraform/platform/monitoring.tf`.
 
+The schema of the KAITO `Workspace` is generated the same way, by `fetch-kaito.sh`:
+
+| Kinds | Source |
+|---|---|
+| `Workspace` (`kaito.sh/v1beta1`) | KAITO v0.6.0, `charts/kaito/workspace/crds/` |
+
+The tag and the checksum are in the script. CI runs it before kubeconform; locally:
+
+```sh
+charts/.schemas/fetch-kaito.sh
+```
+
+The tag is the version of the add-on that AKS installs: it follows the Kubernetes version of the cluster, not a value of this repository.
+
 CEL rules (`x-kubernetes-validations`) are not part of JSON Schema: only the API server checks them.
 
 ## Regenerate the committed schemas

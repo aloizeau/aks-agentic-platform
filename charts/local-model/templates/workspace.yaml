@@ -1,0 +1,21 @@
+# KAITO creates a GPU node, billed by the hour, then a Deployment and a Service of
+# this name. The kind has no "spec". Deleting the object deletes the Service at
+# once, the node only later.
+apiVersion: kaito.sh/v1beta1
+kind: Workspace
+metadata:
+  name: {{ .Values.workspace.name }}
+  namespace: {{ .Release.Namespace }}
+resource:
+  count: 1
+  instanceType: {{ .Values.workspace.instanceType | quote }}
+  # Required: KAITO puts this label on the node it creates.
+  labelSelector:
+    matchLabels:
+      apps: {{ .Values.workspace.name }}
+inference:
+  preset:
+    name: {{ .Values.workspace.preset | quote }}
+  {{- if .Values.workspace.maxModelLen }}
+  config: {{ include "local-model.configName" .Values.workspace }}
+  {{- end }}

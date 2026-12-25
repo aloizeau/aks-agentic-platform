@@ -1,0 +1,8 @@
+# Fake values: the local model while its GPU is off.
+local:
+  enabled: true
+  stopped: true
+  name: example-local-gpu
+  publishedName: example-local-gpu
+  baseUrl: http://example.models.svc.cluster.local/v1
+  servedModel: example

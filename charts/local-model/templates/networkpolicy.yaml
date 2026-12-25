@@ -1,0 +1,32 @@
+# The model asks nobody for a token: only the internal gateway, which checks them,
+# may call it. Port 5000 is that of the pod, behind port 80 of its Service. No
+# egress policy: the pod downloads the weights from mcr.microsoft.com, and a
+# NetworkPolicy cannot name a host. Kubelet probes come from the node, which Cilium
+# admits whatever the policies say.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Values.workspace.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      kaito.sh/workspace: {{ .Values.workspace.name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.callers.gatewayNamespace | quote }}
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: {{ .Values.callers.gatewayName | quote }}
+        {{- if .Values.monitoring.enabled }}
+        # Prometheus: the metrics are on the same port.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.monitoring.namespace | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 5000

@@ -36,6 +36,12 @@ locals {
   registry_proxy_instance   = "oauth2-proxy-registry"
   registry_catalog_instance = "registry-catalog"
 
+  # The model KAITO serves. KAITO names the Service after the Workspace, a DNS
+  # label. null: no such model.
+  local_model_namespace = "local-model"
+  kaito_workspace       = var.kaito_model == null ? null : trim(replace(lower(var.kaito_model.name), "/[^a-z0-9]+/", "-"), "-")
+  kaito_base_url        = var.kaito_model == null ? null : "http://${local.kaito_workspace}.${local.local_model_namespace}.svc.cluster.local/v1"
+
   # Given to both substrate and substrate-atelet: they must match.
   substrate_preview = ["PerTemplateSnapshotLocation", "GoldenEgressPolicy"]
 

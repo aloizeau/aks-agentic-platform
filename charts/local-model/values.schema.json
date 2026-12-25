@@ -1,0 +1,48 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["workspace", "callers", "monitoring"],
+  "definitions": {
+    "dnsLabel": {
+      "type": "string",
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+    }
+  },
+  "properties": {
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "instanceType", "preset"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 54,
+          "pattern": "^[a-z]([-a-z0-9]*[a-z0-9])?$"
+        },
+        "instanceType": { "type": "string", "pattern": "^Standard_N[A-Za-z0-9_]+$" },
+        "preset": { "type": "string", "pattern": "^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$" },
+        "maxModelLen": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "callers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gatewayNamespace", "gatewayName"],
+      "properties": {
+        "gatewayNamespace": { "$ref": "#/definitions/dnsLabel" },
+        "gatewayName": { "$ref": "#/definitions/dnsLabel" }
+      }
+    },
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "namespace"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "namespace": { "$ref": "#/definitions/dnsLabel" }
+      }
+    }
+  }
+}

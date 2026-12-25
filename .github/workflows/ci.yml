@@ -82,6 +82,7 @@ jobs:
           charts/.schemas/fetch-agentgateway.sh
           charts/.schemas/fetch-kagent.sh
           charts/.schemas/fetch-monitoring.sh
+          charts/.schemas/fetch-kaito.sh
       - name: Helm lint, unittest and kubeconform
         run: |
           shopt -s nullglob

@@ -80,6 +80,12 @@ variables {
   local_model                       = null
   scaleway_model                    = null
 
+  # null means no local model here, not the default: the run
+  # kaito_model_default compares this with the declaration.
+  gpu_enabled       = null
+  gpu_instance_type = null
+  kaito_model       = { name = "Phi-4-mini", preset = "phi-4-mini-instruct", served_model = "phi-4-mini-instruct" }
+
   kagent_enabled                        = null
   agents                                = null
   agent_token_limit_per_hour            = null
@@ -127,6 +133,7 @@ run "custom_label_format_and_extra_models" {
 
   variables {
     model_label_format = "%s (%s)"
+    kaito_model        = null
     local_model        = { name = "qwen-local", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
     scaleway_model     = { name = "mistral", base_url = "https://api.scaleway.ai/v1", served_model = "mistral" }
   }
@@ -183,6 +190,7 @@ run "extra_model_names_are_plain_identifiers" {
   command = plan
 
   variables {
+    kaito_model    = null
     local_model    = { name = "Qwen 3.5", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
     scaleway_model = { name = "mistral(eu)", base_url = "https://api.scaleway.ai/v1", served_model = "mistral" }
   }
@@ -225,6 +233,7 @@ run "extra_models_must_be_complete" {
   command = plan
 
   variables {
+    kaito_model    = null
     local_model    = { name = "qwen-local", base_url = "workspace.kaito:80", served_model = "qwen" }
     scaleway_model = { name = "", base_url = "https://api.scaleway.ai/v1", served_model = "mistral" }
   }
@@ -428,6 +437,7 @@ run "metrics_know_every_published_model" {
   command = plan
 
   variables {
+    kaito_model    = null
     local_model    = { name = "Qwen3.5", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
     scaleway_model = { name = "mistral", base_url = "https://api.scaleway.ai/v1", served_model = "mistral-small" }
   }
@@ -626,14 +636,21 @@ run "models_defaults" {
           { name = "gpt-light-foundry", publishedName = "gpt-light-foundry", deployment = "gpt-light" },
         ]
       }
-      local    = { enabled = false }
+      local = {
+        enabled       = true
+        name          = "phi-4-mini-local-gpu"
+        publishedName = "Phi-4-mini-local-gpu"
+        baseUrl       = "http://phi-4-mini.local-model.svc.cluster.local/v1"
+        servedModel   = "phi-4-mini-instruct"
+        stopped       = true
+      }
       scaleway = { enabled = false }
     })
-    error_message = "By default the chart gets the three Foundry models and nothing else."
+    error_message = "By default the chart gets the three Foundry models and the local one, stopped."
   }
   assert {
-    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry"])
-    error_message = "published_models must list the Foundry aliases, from high to light."
+    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry", "Phi-4-mini-local-gpu"])
+    error_message = "published_models must list the Foundry aliases, from high to light, then the local model."
   }
 }
 
@@ -675,7 +692,7 @@ run "published_names_survive_the_model_fallback" {
   }
 
   assert {
-    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry"])
+    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry", "Phi-4-mini-local-gpu"])
     error_message = "The published names must not depend on the models behind the aliases."
   }
   assert {
@@ -690,6 +707,7 @@ run "extra_models" {
   command = plan
 
   variables {
+    kaito_model    = null
     local_model    = { name = "Qwen3.5", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
     scaleway_model = { name = "mistral", base_url = "https://api.scaleway.ai/v1", served_model = "mistral-small" }
   }
@@ -767,7 +785,7 @@ run "other_aliases_follow_in_order" {
   }
 
   assert {
-    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high-foundry", "gpt-light-foundry", "audio-foundry", "embed-foundry"])
+    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high-foundry", "gpt-light-foundry", "audio-foundry", "embed-foundry", "Phi-4-mini-local-gpu"])
     error_message = "The three known aliases come first, then the others sorted."
   }
 }
@@ -1041,6 +1059,7 @@ run "librechat_needs_a_published_model" {
   # The default agents call gpt-medium, which is missing here.
   variables {
     kagent_enabled = false
+    kaito_model    = null
   }
 
   override_data {
@@ -1477,6 +1496,7 @@ run "gateway_values_are_those_of_plan_2_when_disabled" {
 
   variables {
     kagent_enabled = false
+    kaito_model    = null
   }
 
   override_data {
@@ -1898,6 +1918,7 @@ run "agents_may_call_the_other_models" {
   command = plan
 
   variables {
+    kaito_model    = null
     local_model    = { name = "Qwen3.5", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
     scaleway_model = { name = "mistral", base_url = "https://api.scaleway.ai/v1", served_model = "mistral-small" }
     agents = {
@@ -3568,5 +3589,346 @@ run "nothing_from_registry_when_disabled" {
       jsonencode(keys(yamldecode(helm_release.portal[0].values[0]).uis)) == jsonencode(["grafana", "kagent"])
     )
     error_message = "With registry_enabled = false nothing may be published for the registry."
+  }
+}
+
+# -----------------------------------------------------------------------------
+# Local model
+# -----------------------------------------------------------------------------
+
+# The variables above are pinned: the declaration itself is read here.
+run "kaito_model_default" {
+  command = plan
+
+  assert {
+    condition = strcontains(
+      replace(split("\n}\n", split("variable \"kaito_model\" {", file("variables.tf"))[1])[0], "/ +/", " "),
+      join("\n", [
+        " default = {",
+        " name = \"${var.kaito_model.name}\"",
+        " preset = \"${var.kaito_model.preset}\"",
+        " served_model = \"${var.kaito_model.served_model}\"",
+        " max_model_len = null",
+        " }",
+      ]),
+    )
+    error_message = "The default of kaito_model must be the one pinned in the variables of this file."
+  }
+  assert {
+    condition     = var.gpu_enabled == false && var.gpu_instance_type == "Standard_NV36ads_A10_v5"
+    error_message = "The GPU must be off by default, and an A10 when it is on."
+  }
+}
+
+# The same names in both runs: turning the GPU on or off must not restart
+# LibreChat, nor break an agent that uses the local model.
+run "local_model_is_published_gpu_on_or_off" {
+  command = plan
+
+  variables {
+    gpu_enabled = false
+    agents      = { a = { description = "d", system_prompt = "p", model_alias = "Phi-4-mini" } }
+  }
+
+  assert {
+    condition = jsonencode(output.published_models) == jsonencode([
+      "gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry", "Phi-4-mini-local-gpu",
+    ])
+    error_message = "The local model must stay published while the GPU is off."
+  }
+  assert {
+    condition     = output.local_model_published_name == "Phi-4-mini-local-gpu" && output.gpu_enabled == false
+    error_message = "The scripts must know the published name and that the GPU is off."
+  }
+  assert {
+    condition     = yamldecode(helm_release.agents[0].values[0]).agents[0].model == "Phi-4-mini-local-gpu"
+    error_message = "An agent must be able to use the local model by its name."
+  }
+  assert {
+    condition = jsonencode([
+      for m in yamldecode(helm_release.gateway.values[0]).metrics.models : m if m.family == "local-gpu"
+    ]) == jsonencode([{ name = "Phi-4-mini-local-gpu", family = "local-gpu" }])
+    error_message = "The metrics must know the local model while the GPU is off."
+  }
+}
+
+run "local_model_is_published_with_the_gpu_on" {
+  command = plan
+
+  variables {
+    gpu_enabled = true
+    agents      = { a = { description = "d", system_prompt = "p", model_alias = "Phi-4-mini" } }
+  }
+
+  assert {
+    condition = (
+      jsonencode(output.published_models) == jsonencode(run.local_model_is_published_gpu_on_or_off.published_models) &&
+      output.local_model_published_name == run.local_model_is_published_gpu_on_or_off.local_model_published_name
+    )
+    error_message = "Turning the GPU on must not change the published models."
+  }
+  assert {
+    condition = (
+      jsonencode(yamldecode(yamldecode(helm_release.librechat.values[0]).librechat.configYamlContent).endpoints.custom[0].models.default) ==
+      jsonencode(run.local_model_is_published_gpu_on_or_off.published_models)
+    )
+    error_message = "LibreChat must list the same models: another list restarts it."
+  }
+  assert {
+    condition = jsonencode([
+      for m in yamldecode(helm_release.gateway.values[0]).metrics.models : m if m.family == "local-gpu"
+    ]) == jsonencode([{ name = "Phi-4-mini-local-gpu", family = "local-gpu" }])
+    error_message = "The metrics must know the local model while the GPU is on."
+  }
+}
+
+run "stopped_message_only_when_gpu_off" {
+  command = plan
+
+  assert {
+    condition     = yamldecode(helm_release.models.values[0]).local.stopped == true
+    error_message = "While the GPU is off the gateway must answer in place of the local model."
+  }
+}
+
+run "no_stopped_message_when_gpu_on" {
+  command = plan
+
+  variables {
+    gpu_enabled = true
+  }
+
+  assert {
+    condition = jsonencode(yamldecode(helm_release.models.values[0]).local) == jsonencode({
+      enabled       = true
+      name          = "phi-4-mini-local-gpu"
+      publishedName = "Phi-4-mini-local-gpu"
+      baseUrl       = "http://phi-4-mini.local-model.svc.cluster.local/v1"
+      servedModel   = "phi-4-mini-instruct"
+      stopped       = false
+    })
+    error_message = "While the GPU is on the calls must reach the Service of the Workspace."
+  }
+}
+
+run "no_workspace_when_gpu_off" {
+  command = plan
+
+  assert {
+    condition     = length(helm_release.local_model) == 0
+    error_message = "While the GPU is off there must be no Workspace, hence no paid node."
+  }
+  # Outside the release: the finalizer of KAITO still runs when it goes away.
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.local_model) == 1 &&
+      kubernetes_namespace_v1.local_model[0].metadata[0].name == "local-model" &&
+      kubernetes_namespace_v1.local_model[0].metadata[0].labels == null
+    )
+    error_message = "The namespace must exist whatever the GPU does, closed to the public Gateway."
+  }
+}
+
+run "workspace_only_when_gpu_on" {
+  command = plan
+
+  variables {
+    gpu_enabled = true
+  }
+
+  assert {
+    condition = (
+      length(helm_release.local_model) == 1 &&
+      helm_release.local_model[0].name == "local-model" &&
+      helm_release.local_model[0].namespace == "local-model" &&
+      helm_release.local_model[0].repository == null &&
+      endswith(helm_release.local_model[0].chart, "/charts/local-model") &&
+      helm_release.local_model[0].version == yamldecode(file("${helm_release.local_model[0].chart}/Chart.yaml")).version &&
+      helm_release.local_model[0].wait == true &&
+      helm_release.local_model[0].atomic == true &&
+      helm_release.local_model[0].timeout == 300
+    )
+    error_message = "local-model must install the local chart, at its version, in its namespace."
+  }
+  assert {
+    condition = jsonencode(yamldecode(helm_release.local_model[0].values[0])) == jsonencode({
+      workspace = {
+        name         = "phi-4-mini"
+        instanceType = "Standard_NV36ads_A10_v5"
+        preset       = "phi-4-mini-instruct"
+      }
+      callers = {
+        gatewayNamespace = "agentgateway-system"
+        gatewayName      = "ai-gateway"
+      }
+      monitoring = {
+        enabled   = true
+        namespace = "monitoring"
+      }
+    })
+    error_message = "The chart must get the Workspace, the gateway that calls it and the monitoring."
+  }
+  assert {
+    condition = (
+      output.gpu_enabled == true &&
+      output.kaito_workspace == "phi-4-mini" &&
+      output.local_model_namespace == "local-model"
+    )
+    error_message = "The scripts must know where the Workspace is."
+  }
+  # A plan does not show depends_on. After models: its message must go first.
+  # After kps: the PodMonitor needs its CRD.
+  assert {
+    condition = alltrue([
+      for dependency in ["helm_release.models,", "helm_release.kps,", "kubernetes_namespace_v1.local_model,"] :
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"${replace(helm_release.local_model[0].name, "-", "_")}\" {", file("local-model.tf"))[1])[0], dependency)
+    ])
+    error_message = "local-model must come after models, the monitoring and its namespace."
+  }
+}
+
+run "local_model_follows_its_variables" {
+  command = plan
+
+  variables {
+    gpu_enabled        = true
+    gpu_instance_type  = "Standard_NC24ads_A100_v4"
+    kaito_model        = { name = "Qwen2.5-Coder", preset = "qwen2.5-coder-7b-instruct", served_model = "qwen2.5", max_model_len = 32768 }
+    monitoring_enabled = false
+  }
+
+  assert {
+    condition = jsonencode(yamldecode(helm_release.local_model[0].values[0])) == jsonencode({
+      workspace = {
+        name         = "qwen2-5-coder"
+        instanceType = "Standard_NC24ads_A100_v4"
+        preset       = "qwen2.5-coder-7b-instruct"
+        maxModelLen  = 32768
+      }
+      callers = {
+        gatewayNamespace = "agentgateway-system"
+        gatewayName      = "ai-gateway"
+      }
+      monitoring = {
+        enabled   = false
+        namespace = "monitoring"
+      }
+    })
+    error_message = "The Workspace must follow the variables, under a DNS label."
+  }
+  # The Service has the name of the Workspace.
+  assert {
+    condition = (
+      yamldecode(helm_release.models.values[0]).local.baseUrl == "http://qwen2-5-coder.local-model.svc.cluster.local/v1" &&
+      yamldecode(helm_release.models.values[0]).local.servedModel == "qwen2.5" &&
+      output.kaito_workspace == "qwen2-5-coder" &&
+      output.local_model_published_name == "Qwen2.5-Coder-local-gpu"
+    )
+    error_message = "The gateway must call the Service of that Workspace."
+  }
+}
+
+run "kaito_and_manual_local_model_are_exclusive" {
+  command = plan
+
+  variables {
+    local_model = { name = "qwen", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
+  }
+
+  expect_failures = [var.local_model]
+}
+
+run "gpu_needs_a_kaito_model" {
+  command = plan
+
+  variables {
+    gpu_enabled = true
+    kaito_model = null
+  }
+
+  expect_failures = [var.gpu_enabled]
+}
+
+run "gpu_instance_type_is_a_gpu_size" {
+  command = plan
+
+  variables {
+    gpu_instance_type = "Standard_D4as_v5"
+  }
+
+  expect_failures = [var.gpu_instance_type]
+}
+
+run "kaito_model_name_must_fit_a_service" {
+  command = plan
+
+  variables {
+    kaito_model = { name = "4-mini", preset = "phi-4-mini-instruct", served_model = "phi-4-mini-instruct" }
+  }
+
+  expect_failures = [var.kaito_model]
+}
+
+run "kaito_model_must_be_complete" {
+  command = plan
+
+  variables {
+    kaito_model = { name = "Phi-4-mini", preset = "phi-4-mini-instruct", served_model = "" }
+  }
+
+  expect_failures = [var.kaito_model]
+}
+
+run "kaito_model_context_is_an_integer" {
+  command = plan
+
+  variables {
+    kaito_model = { name = "Phi-4-mini", preset = "phi-4-mini-instruct", served_model = "phi-4-mini-instruct", max_model_len = 1.5 }
+  }
+
+  expect_failures = [var.kaito_model]
+}
+
+run "kaito_model_context_is_positive" {
+  command = plan
+
+  variables {
+    kaito_model = { name = "Phi-4-mini", preset = "phi-4-mini-instruct", served_model = "phi-4-mini-instruct", max_model_len = 0 }
+  }
+
+  expect_failures = [var.kaito_model]
+}
+
+run "nothing_local_without_kaito_model" {
+  command = plan
+
+  variables {
+    kaito_model = null
+  }
+
+  assert {
+    condition     = length(kubernetes_namespace_v1.local_model) == 0 && length(helm_release.local_model) == 0
+    error_message = "With kaito_model = null nothing of local-model.tf may exist."
+  }
+  assert {
+    condition     = jsonencode(yamldecode(helm_release.models.values[0]).local) == jsonencode({ enabled = false })
+    error_message = "With kaito_model = null the models chart must get what it did before."
+  }
+  assert {
+    condition     = jsonencode(output.published_models) == jsonencode(["gpt-high-foundry", "gpt-medium-foundry", "gpt-light-foundry"])
+    error_message = "With kaito_model = null only the Foundry models are published."
+  }
+  assert {
+    condition     = jsonencode([for m in yamldecode(helm_release.gateway.values[0]).metrics.models : m.name]) == jsonencode(output.published_models)
+    error_message = "With kaito_model = null the metrics must not know a local model."
+  }
+  assert {
+    condition = (
+      output.gpu_enabled == false &&
+      output.kaito_workspace == null &&
+      output.local_model_namespace == null &&
+      output.local_model_published_name == null
+    )
+    error_message = "The scripts must see that there is no local model to start or stop."
   }
 }

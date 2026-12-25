@@ -1,0 +1,16 @@
+{{- if .Values.monitoring.enabled -}}
+# The pods, not the Service: KAITO puts no label on it. By number: the port has no
+# name.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ .Values.workspace.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchLabels:
+      kaito.sh/workspace: {{ .Values.workspace.name }}
+  podMetricsEndpoints:
+    - portNumber: 5000
+      path: /metrics
+{{- end }}

@@ -1,0 +1,39 @@
+suite: Metrics of the local model
+release:
+  name: local-model
+  namespace: local-model-test
+templates:
+  - podmonitor.yaml
+set:
+  workspace.name: phi-test
+tests:
+  - it: renders no monitor by default, whose CRD comes with the monitoring
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # By number: KAITO gives the port no name.
+  - it: reads the metrics of the engine on its only port
+    set:
+      monitoring.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: PodMonitor
+      - isAPIVersion:
+          of: monitoring.coreos.com/v1
+      - equal:
+          path: metadata
+          value:
+            name: phi-test
+            namespace: local-model-test
+      - equal:
+          path: spec
+          value:
+            selector:
+              matchLabels:
+                kaito.sh/workspace: phi-test
+            podMetricsEndpoints:
+              - portNumber: 5000
+                path: /metrics

@@ -52,6 +52,7 @@
       "required": ["enabled"],
       "properties": {
         "enabled": { "type": "boolean" },
+        "stopped": { "type": "boolean" },
         "name": { "$ref": "#/definitions/objectName" },
         "publishedName": { "$ref": "#/definitions/publishedName" },
         "baseUrl": { "$ref": "#/definitions/baseUrl" },
@@ -63,6 +64,9 @@
       },
       "then": {
         "required": ["name", "publishedName", "baseUrl", "servedModel"]
+      },
+      "else": {
+        "properties": { "stopped": { "const": false } }
       }
     },
     "scaleway": {

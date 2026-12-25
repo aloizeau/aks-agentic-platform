@@ -213,10 +213,90 @@ tests:
                 remoteRef:
                   key: scaleway-api-key
 
+  # Next to models-jwt and models-rate-limit of the gateway chart, on the same
+  # route: another name, and a field neither of them sets.
+  - it: answers in place of the local model while its GPU is off
+    template: local-stopped.yaml
+    set:
+      local: &stopped
+        enabled: true
+        stopped: true
+        name: phi-local-gpu
+        publishedName: Phi.Test-local-gpu
+        baseUrl: http://phi.local-model.svc.cluster.local/v1
+        servedModel: phi-instruct
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: AgentgatewayPolicy
+      - isAPIVersion:
+          of: agentgateway.dev/v1alpha1
+      - equal:
+          path: metadata
+          value:
+            name: local-model-off
+            namespace: agentgateway-system
+      - equal:
+          path: spec
+          value:
+            targetRefs:
+              - group: gateway.networking.k8s.io
+                kind: HTTPRoute
+                name: models
+            traffic:
+              directResponse:
+                conditional:
+                  - condition: 'llm.requestModel == "Phi.Test-local-gpu"'
+                    policy:
+                      status: 503
+                      headers:
+                        - name: content-type
+                          value: "'application/json'"
+                      body: '{"error":{"message":"Le modèle local est arrêté. Lancez gpu-start.ps1.","type":"server_error","code":"local_model_stopped"}}'
+
+  - it: keeps the local model published while its GPU is off
+    template: local.yaml
+    set:
+      local: *stopped
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.match.model
+          value: Phi.Test-local-gpu
+
+  - it: leaves the answer to the local model while its GPU is on
+    template: local-stopped.yaml
+    set:
+      local:
+        <<: *stopped
+        stopped: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders no answer of its own by default
+    template: local-stopped.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: refuses to stop a local model that is not published
+    template: local-stopped.yaml
+    set:
+      local:
+        enabled: false
+        stopped: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/local/stopped'"
+
   - it: declares no virtual model, whatever is enabled
     set:
       local:
         enabled: true
+        stopped: true
         name: qwen-local-gpu
         publishedName: qwen-local-gpu
         baseUrl: http://workspace.kaito.svc.cluster.local/v1

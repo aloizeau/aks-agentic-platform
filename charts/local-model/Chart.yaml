@@ -1,0 +1,7 @@
+apiVersion: v2
+name: local-model
+description: The local model, served by KAITO on a GPU node that this release creates and pays for.
+type: application
+# Bump it with every template change: Terraform compares the version and the
+# values, not the templates. local-model.tf pins the same.
+version: 0.1.0

@@ -44,8 +44,70 @@ variable "model_label_format" {
   }
 }
 
+variable "kaito_model" {
+  description = "Local model served by KAITO on the GPU node: name callers use, KAITO preset, model name its server expects, and longest context in tokens (null: KAITO measures it when the model starts). It stays published while gpu_enabled is false, and the gateway then answers that it is stopped. null: no such model."
+  type = object({
+    name          = string
+    preset        = string
+    served_model  = string
+    max_model_len = optional(number)
+  })
+  default = {
+    name          = "Phi-4-mini"
+    preset        = "phi-4-mini-instruct"
+    served_model  = "phi-4-mini-instruct"
+    max_model_len = null
+  }
+
+  # In lowercase it names the Workspace, hence two Services, one of them with the
+  # suffix "-headless": 63 characters at most.
+  validation {
+    condition     = var.kaito_model == null ? true : can(regex("^[A-Za-z]([-._A-Za-z0-9]{0,52}[A-Za-z0-9])?$", var.kaito_model.name))
+    error_message = "kaito_model.name must have at most 54 characters: letters, digits, hyphens, dots and underscores, starting with a letter and ending with a letter or a digit."
+  }
+
+  validation {
+    condition = var.kaito_model == null ? true : (
+      can(regex("^[a-z0-9]([-.a-z0-9]*[a-z0-9])?$", var.kaito_model.preset)) &&
+      can(regex("^[^\"\\\\[:cntrl:]]+$", var.kaito_model.served_model))
+    )
+    error_message = "kaito_model needs a KAITO preset, for example phi-4-mini-instruct, and a non-empty served_model."
+  }
+
+  validation {
+    condition = try(var.kaito_model.max_model_len, null) == null ? true : (
+      var.kaito_model.max_model_len >= 1 && floor(var.kaito_model.max_model_len) == var.kaito_model.max_model_len
+    )
+    error_message = "kaito_model.max_model_len must be a positive integer, or null."
+  }
+}
+
+variable "gpu_enabled" {
+  description = "Run the GPU node that serves kaito_model. It is billed by the hour, as long as it exists: scripts turn it on and off, in gpu.auto.tfvars, which wins over terraform.tfvars."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.gpu_enabled || var.kaito_model != null
+    error_message = "gpu_enabled needs a kaito_model: without it the GPU node would serve nothing."
+  }
+}
+
+variable "gpu_instance_type" {
+  description = "VM size of the GPU node. KAITO does not change it on an existing node: turn the GPU off before, then on again."
+  type        = string
+  default     = "Standard_NV36ads_A10_v5"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^Standard_N[A-Za-z0-9_]+$", var.gpu_instance_type))
+    error_message = "gpu_instance_type must be a GPU size of Azure, for example Standard_NV36ads_A10_v5."
+  }
+}
+
 variable "local_model" {
-  description = "Self-hosted OpenAI-compatible model published by the gateway: name callers use, base URL and the model name the server expects. null: none."
+  description = "Your own OpenAI-compatible server, published in place of kaito_model, which must be null: name callers use, base URL and the model name the server expects. null: none."
   type = object({
     name         = string
     base_url     = string
@@ -59,6 +121,11 @@ variable "local_model" {
       can(regex("^https?://[^/]+", var.local_model.base_url))
     )
     error_message = "local_model needs a non-empty name and served_model, and an http(s) base_url."
+  }
+
+  validation {
+    condition     = var.local_model == null || var.kaito_model == null
+    error_message = "Only one local model is published: set kaito_model = null to publish local_model."
   }
 
   # The name ends up in the published model name, a plain identifier.
@@ -165,7 +232,7 @@ variable "kagent_enabled" {
 }
 
 variable "agents" {
-  description = "Agents published with kagent, by name (a DNS label of at most 40 characters): what each one does, its system prompt, the model it calls (an alias of phase 1, or the name of local_model or scaleway_model) and its kagent-tools tools. 1 to 16 agents when kagent_enabled is true."
+  description = "Agents published with kagent, by name (a DNS label of at most 40 characters): what each one does, its system prompt, the model it calls (an alias of phase 1, or the name of kaito_model, local_model or scaleway_model) and its kagent-tools tools. 1 to 16 agents when kagent_enabled is true."
   type = map(object({
     description   = string
     system_prompt = string
