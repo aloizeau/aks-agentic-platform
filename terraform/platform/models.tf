@@ -39,9 +39,14 @@ locals {
     } if m != null
   ]
 
-  published_models = [
-    for model in concat(local.foundry_models, local.local_models, local.scaleway_models) : model.publishedName
-  ]
+  # The metrics of the gateway label both.
+  published_model_families = concat(
+    [for model in local.foundry_models : { name = model.publishedName, family = "foundry" }],
+    [for model in local.local_models : { name = model.publishedName, family = "local-gpu" }],
+    [for model in local.scaleway_models : { name = model.publishedName, family = "scaleway" }],
+  )
+
+  published_models = [for model in local.published_model_families : model.name]
 
   # What an agent names in model_alias: a Foundry alias, or the name of the local
   # or Scaleway model. A Foundry alias wins over the same name elsewhere.

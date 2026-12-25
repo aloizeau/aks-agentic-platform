@@ -344,8 +344,8 @@ run "gateway_release" {
       yamldecode(helm_release.gateway.values[0]).limits.tokensPerUserPerHour == 5000000 &&
       yamldecode(helm_release.gateway.values[0]).limits.requestsPerUserPerMinute == 30 &&
       yamldecode(helm_release.gateway.values[0]).metricsUserLabel == false &&
-      yamldecode(helm_release.gateway.values[0]).modelPrices.gpt-high.input == "5.00" &&
-      yamldecode(helm_release.gateway.values[0]).modelPrices.gpt-high.output == "30.00"
+      yamldecode(helm_release.gateway.values[0]).modelCosts.azure.gpt-high.input == "5.00" &&
+      yamldecode(helm_release.gateway.values[0]).modelCosts.azure.gpt-high.output == "30.00"
     )
     error_message = "The chart must get the limits, the metrics switch and the prices of the variables."
   }
@@ -359,7 +359,7 @@ run "gateway_defaults" {
       yamldecode(helm_release.gateway.values[0]).limits.tokensPerUserPerHour == 200000 &&
       yamldecode(helm_release.gateway.values[0]).limits.requestsPerUserPerMinute == 60 &&
       yamldecode(helm_release.gateway.values[0]).metricsUserLabel == true &&
-      length(yamldecode(helm_release.gateway.values[0]).modelPrices) == 0
+      length(yamldecode(helm_release.gateway.values[0]).modelCosts) == 0
     )
     error_message = "By default the chart gets the documented limits and no price."
   }
@@ -373,6 +373,91 @@ run "model_prices_are_decimal_strings" {
   }
 
   expect_failures = [var.model_prices]
+}
+
+run "prices_accept_a_provider" {
+  command = plan
+
+  variables {
+    model_prices = {
+      "gpt-6.1-terra" = { input = "1.10", output = "5.50" }
+      gpt-6-sol       = { input = "2.20", output = "11.00", cache_read = "0.22", cache_write = "2.75", provider = "azure" }
+      mistral-small   = { input = "0.15", output = "0.35", cache_read = "0.05", provider = "openai" }
+    }
+  }
+
+  # The whole map: without a provider it is Azure, and a rate left out is absent.
+  assert {
+    condition = jsonencode(yamldecode(helm_release.gateway.values[0]).modelCosts) == jsonencode({
+      azure = {
+        "gpt-6.1-terra" = { input = "1.10", output = "5.50" }
+        gpt-6-sol       = { input = "2.20", output = "11.00", cacheRead = "0.22", cacheWrite = "2.75" }
+      }
+      openai = {
+        mistral-small = { input = "0.15", output = "0.35", cacheRead = "0.05" }
+      }
+    })
+    error_message = "The chart must get the prices by provider, azure by default, without the rates left out."
+  }
+}
+
+run "prices_refuse_an_unknown_provider" {
+  command = plan
+
+  variables {
+    model_prices = { mistral-small = { input = "0.15", output = "0.35", provider = "mistral" } }
+  }
+
+  expect_failures = [var.model_prices]
+}
+
+run "cache_prices_are_decimal_strings" {
+  command = plan
+
+  variables {
+    model_prices = { gpt-6-sol = { input = "2.00", output = "10.00", cache_read = "" } }
+  }
+
+  expect_failures = [var.model_prices]
+}
+
+run "metrics_know_every_published_model" {
+  command = plan
+
+  variables {
+    local_model    = { name = "Qwen3.5", base_url = "http://workspace.kaito.svc.cluster.local/v1", served_model = "qwen" }
+    scaleway_model = { name = "mistral", base_url = "https://api.scaleway.ai/v1", served_model = "mistral-small" }
+  }
+
+  assert {
+    condition = jsonencode(yamldecode(helm_release.gateway.values[0]).metrics) == jsonencode({
+      models = [
+        { name = "gpt-high-foundry", family = "foundry" },
+        { name = "gpt-medium-foundry", family = "foundry" },
+        { name = "gpt-light-foundry", family = "foundry" },
+        { name = "Qwen3.5-local-gpu", family = "local-gpu" },
+        { name = "mistral-scaleway", family = "scaleway" },
+      ]
+    })
+    error_message = "The metrics must know every published model and where it runs."
+  }
+  assert {
+    condition     = jsonencode([for m in yamldecode(helm_release.gateway.values[0]).metrics.models : m.name]) == jsonencode(output.published_models)
+    error_message = "The metrics must label the names published to the callers."
+  }
+}
+
+run "metrics_have_no_model_label_without_monitoring" {
+  command = plan
+
+  variables {
+    monitoring_enabled = false
+  }
+
+  assert {
+    condition     = length(yamldecode(helm_release.gateway.values[0]).metrics.models) == 0
+    error_message = "With monitoring_enabled = false the gateway chart must render what it did before."
+  }
 }
 
 run "nothing_public_without_hosts" {
@@ -1431,7 +1516,8 @@ run "gateway_values_are_those_of_plan_2_when_disabled" {
         requestsPerUserPerMinute = 60
       }
       metricsUserLabel = true
-      modelPrices      = {}
+      metrics          = { models = [{ name = "gpt-light-foundry", family = "foundry" }] }
+      modelCosts       = {}
       public = {
         enabled               = true
         chatHost              = "agents.example.org"
@@ -1484,6 +1570,103 @@ run "kagent_host_reaches_the_gateway_only_when_public" {
   assert {
     condition     = jsonencode(yamldecode(helm_release.gateway.values[1]).public) == jsonencode({ kagentHost = "kagent.example.org" })
     error_message = "The public Gateway must get the kagent host of phase 1. Without one, see gateway_values_carry_the_agents."
+  }
+}
+
+run "gateway_listens_for_grafana_only_with_monitoring" {
+  command = plan
+
+  variables {
+    kagent_enabled = false
+  }
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  # kagent is off: the host of Grafana does not depend on it.
+  assert {
+    condition     = yamldecode(helm_release.gateway.values[0]).public.grafanaHost == "grafana.example.org"
+    error_message = "The public Gateway must get the Grafana host of phase 1, with or without kagent."
+  }
+  assert {
+    condition     = !can(yamldecode(helm_release.gateway.values[0]).public.registryHost)
+    error_message = "Nothing listens for the registry before it is installed."
+  }
+}
+
+run "gateway_does_not_listen_for_grafana_without_monitoring" {
+  command = plan
+
+  variables {
+    monitoring_enabled = false
+  }
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition     = !can(yamldecode(helm_release.gateway.values[0]).public.grafanaHost)
+    error_message = "With monitoring_enabled = false no listener may wait for Grafana."
   }
 }
 

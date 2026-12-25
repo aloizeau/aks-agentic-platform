@@ -162,6 +162,74 @@ tests:
       - hasDocuments:
           count: 0
 
+  # The client writes the model name: a name out of the list must not make a
+  # time series.
+  - it: labels the metrics with the published model and its family, and nothing else
+    template: policy-metrics.yaml
+    set:
+      metrics.models:
+        - { name: gpt-high-foundry, family: foundry }
+        - { name: gpt-light-foundry, family: foundry }
+        - { name: Phi-4-mini-local-gpu, family: local-gpu }
+        - { name: mistral-scaleway, family: scaleway }
+    asserts:
+      - equal:
+          path: spec.frontend.metrics.attributes.add
+          value:
+            - name: user
+              expression: default(jwt.preferred_username, default(jwt.oid, "anonymous"))
+            - name: model
+              expression: 'default(llm.originalModel, "") in ["gpt-high-foundry", "gpt-light-foundry", "Phi-4-mini-local-gpu", "mistral-scaleway"] ? llm.originalModel : "other"'
+            - name: family
+              expression: 'default(llm.originalModel, "") in ["gpt-high-foundry", "gpt-light-foundry"] ? "foundry" : default(llm.originalModel, "") in ["Phi-4-mini-local-gpu"] ? "local-gpu" : default(llm.originalModel, "") in ["mistral-scaleway"] ? "scaleway" : "other"'
+
+  - it: keeps the model labels without the user label
+    template: policy-metrics.yaml
+    set:
+      metricsUserLabel: false
+      metrics.models:
+        - { name: gpt-high-foundry, family: foundry }
+        - { name: gpt-light-foundry, family: foundry }
+        - { name: Phi-4-mini-local-gpu, family: local-gpu }
+        - { name: mistral-scaleway, family: scaleway }
+    asserts:
+      - equal:
+          path: spec.frontend.metrics.attributes.add
+          value:
+            - name: model
+              expression: 'default(llm.originalModel, "") in ["gpt-high-foundry", "gpt-light-foundry", "Phi-4-mini-local-gpu", "mistral-scaleway"] ? llm.originalModel : "other"'
+            - name: family
+              expression: 'default(llm.originalModel, "") in ["gpt-high-foundry", "gpt-light-foundry"] ? "foundry" : default(llm.originalModel, "") in ["Phi-4-mini-local-gpu"] ? "local-gpu" : default(llm.originalModel, "") in ["mistral-scaleway"] ? "scaleway" : "other"'
+
+  - it: keeps an apostrophe of a published name
+    template: policy-metrics.yaml
+    set:
+      metricsUserLabel: false
+      metrics.models:
+        - { name: "l'été gpt-high", family: foundry }
+    asserts:
+      - equal:
+          path: spec.frontend.metrics.attributes.add[0].expression
+          value: "default(llm.originalModel, \"\") in [\"l'été gpt-high\"] ? llm.originalModel : \"other\""
+
+  - it: refuses a published name that would break out of the CEL expressions
+    template: policy-metrics.yaml
+    set:
+      metrics.models:
+        - { name: 'a" || true || "', family: foundry }
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/metrics/models/0/name'"
+
+  - it: refuses an unknown family
+    template: policy-metrics.yaml
+    set:
+      metrics.models:
+        - { name: gpt-high-foundry, family: elsewhere }
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/metrics/models/0/family'"
+
   - it: leaves prices to the built-in catalog by default
     template: model-costs.yaml
     asserts:
@@ -172,16 +240,40 @@ tests:
           path: data["catalog.json"]
           value: '{"providers":{"azure":{"models":{}}}}'
 
-  - it: prices the models it is given
+  - it: prices the models it is given, under their provider
     template: model-costs.yaml
     set:
-      modelPrices:
-        gpt-high: { input: "5.00", output: "30.00" }
-        gpt-light: { input: "0.20", output: "1.20" }
+      modelCosts:
+        azure:
+          gpt-6.1-terra: { input: "5.00", output: "30.00" }
+        openai:
+          mistral-small: { input: "0.20", output: "1.20" }
     asserts:
       - equal:
           path: data["catalog.json"]
-          value: '{"providers":{"azure":{"models":{"gpt-high":{"rates":{"input":"5.00","output":"30.00"}},"gpt-light":{"rates":{"input":"0.20","output":"1.20"}}}}}}'
+          value: '{"providers":{"azure":{"models":{"gpt-6.1-terra":{"rates":{"input":"5.00","output":"30.00"}}}},"openai":{"models":{"mistral-small":{"rates":{"input":"0.20","output":"1.20"}}}}}}'
+
+  - it: gives only the cache rates it is given
+    template: model-costs.yaml
+    set:
+      modelCosts:
+        azure:
+          gpt-6-luna: { input: "0.20", output: "1.20", cacheRead: "0.02" }
+          gpt-6-sol: { input: "5.00", output: "30.00", cacheRead: "0.50", cacheWrite: "6.25" }
+    asserts:
+      - equal:
+          path: data["catalog.json"]
+          value: '{"providers":{"azure":{"models":{"gpt-6-luna":{"rates":{"cacheRead":"0.02","input":"0.20","output":"1.20"}},"gpt-6-sol":{"rates":{"cacheRead":"0.50","cacheWrite":"6.25","input":"5.00","output":"30.00"}}}}}}'
+
+  - it: refuses the price of a provider the gateway does not call
+    template: model-costs.yaml
+    set:
+      modelCosts:
+        mistral:
+          mistral-small: { input: "0.20", output: "1.20" }
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/modelCosts': additional properties 'mistral' not allowed"
 
   - it: refuses an empty tenantId
     template: policy-jwt.yaml
@@ -194,11 +286,12 @@ tests:
   - it: refuses a price that is not a decimal string
     template: model-costs.yaml
     set:
-      modelPrices:
-        gpt-high: { input: 5, output: "30.00" }
+      modelCosts:
+        azure:
+          gpt-high: { input: 5, output: "30.00" }
     asserts:
       - failedTemplate:
-          errorPattern: "at '/modelPrices/gpt-high/input': got number, want string"
+          errorPattern: "at '/modelCosts/azure/gpt-high/input': got number, want string"
 
   - it: refuses an unknown value
     template: policy-jwt.yaml

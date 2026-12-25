@@ -16,13 +16,14 @@ resource "kubernetes_labels" "public_gateway_namespace" {
 
 # The internal gateway: listener, models route, authentication, limits, metrics
 # and prices. The models themselves come from another release. With public_hosts,
-# also the public Gateway and its certificate issuer. With kagent_enabled, also
-# the agents as callers of the models, and the MCP endpoint of kagent.
+# also the public Gateway, its certificate issuer and, with monitoring_enabled,
+# a listener for Grafana. With kagent_enabled, also the agents as callers of the
+# models, and the MCP endpoint of kagent.
 resource "helm_release" "gateway" {
   name      = "gateway"
   namespace = local.gateway_namespace
   chart     = "${path.module}/../../charts/gateway"
-  version   = "0.3.1"
+  version   = "0.4.0"
 
   values = concat(
     [yamlencode({
@@ -36,9 +37,22 @@ resource "helm_release" "gateway" {
       }
 
       metricsUserLabel = var.metrics_user_label
-      modelPrices      = var.model_prices
+      # Without monitoring, the gateway keeps the labels it had.
+      metrics = { models = var.monitoring_enabled ? local.published_model_families : [] }
+      modelCosts = {
+        for provider in distinct([for price in values(var.model_prices) : price.provider]) : provider => {
+          for model, price in var.model_prices : model => {
+            for rate, usd in {
+              input      = price.input
+              output     = price.output
+              cacheRead  = price.cache_read
+              cacheWrite = price.cache_write
+            } : rate => usd if usd != null
+          } if price.provider == provider
+        }
+      }
 
-      public = {
+      public = merge({
         enabled = local.public_hosts != null
         # try: the state drops null outputs, and coalesce rejects "" and null.
         chatHost              = try(coalesce(local.public_hosts.chat), "")
@@ -46,7 +60,9 @@ resource "helm_release" "gateway" {
         publicIpResourceGroup = local.azure.resource_group_name
         acmeEmail             = try(coalesce(local.azure.acme_email), "")
         gatewayClientId       = local.azure.workload_identities["gateway-public"].client_id
-      }
+        }, {
+        for name, host in { grafanaHost = var.monitoring_enabled ? local.grafana_host : null } : name => host if host != null
+      })
     })],
     # Merged over the values above: without kagent, the chart gets those alone.
     var.kagent_enabled ? [yamlencode({

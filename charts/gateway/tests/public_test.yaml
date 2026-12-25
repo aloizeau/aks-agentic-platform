@@ -164,6 +164,86 @@ tests:
                 - group: gateway.networking.k8s.io
                   kind: HTTPRoute
 
+  - it: listens on HTTPS for grafana only when it has a host
+    template: gateway-public.yaml
+    set:
+      public.grafanaHost: grafana.example.org
+    asserts:
+      - lengthEqual:
+          path: spec.listeners
+          count: 3
+      - equal:
+          path: spec.listeners[2]
+          value:
+            name: https-grafana
+            protocol: HTTPS
+            port: 443
+            hostname: grafana.example.org
+            tls:
+              mode: Terminate
+              certificateRefs:
+                - kind: Secret
+                  name: public-grafana-tls
+            allowedRoutes:
+              namespaces:
+                from: Selector
+                selector:
+                  matchLabels:
+                    agentic.io/public: "true"
+              kinds:
+                - group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+
+  - it: listens on HTTPS for registry only when it has a host
+    template: gateway-public.yaml
+    set:
+      public.registryHost: registry.example.org
+    asserts:
+      - lengthEqual:
+          path: spec.listeners
+          count: 3
+      - equal:
+          path: spec.listeners[2]
+          value:
+            name: https-registry
+            protocol: HTTPS
+            port: 443
+            hostname: registry.example.org
+            tls:
+              mode: Terminate
+              certificateRefs:
+                - kind: Secret
+                  name: public-registry-tls
+            allowedRoutes:
+              namespaces:
+                from: Selector
+                selector:
+                  matchLabels:
+                    agentic.io/public: "true"
+              kinds:
+                - group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+
+  - it: gives every interface its own listener and Secret
+    template: gateway-public.yaml
+    set:
+      public.kagentHost: kagent.example.org
+      public.grafanaHost: grafana.example.org
+      public.registryHost: registry.example.org
+    asserts:
+      - lengthEqual:
+          path: spec.listeners
+          count: 5
+      - equal:
+          path: spec.listeners[2].name
+          value: https-kagent
+      - equal:
+          path: spec.listeners[3].name
+          value: https-grafana
+      - equal:
+          path: spec.listeners[4].name
+          value: https-registry
+
   - it: proves the domain over HTTP-01 through the http listener
     template: cluster-issuer.yaml
     asserts:

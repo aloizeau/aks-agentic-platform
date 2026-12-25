@@ -127,10 +127,13 @@ variable "metrics_user_label" {
 }
 
 variable "model_prices" {
-  description = "Price of the models in the gateway cost metrics, by deployment name: USD per million tokens, as decimal strings. The gateway looks up the model name returned by Azure first: to override a model its built-in catalog already prices, add that name too. Empty: built-in catalog only."
+  description = "Price of the models in the gateway cost metrics, by the model name the provider returns (for example gpt-6.1-terra), not by alias: USD per million tokens, as decimal strings. cache_read and cache_write are optional: a model of the built-in catalog keeps its own. provider: azure for the Foundry models, openai for the Scaleway and local ones. Empty: built-in catalog only."
   type = map(object({
-    input  = string
-    output = string
+    input       = string
+    output      = string
+    cache_read  = optional(string)
+    cache_write = optional(string)
+    provider    = optional(string, "azure")
   }))
   default  = {}
   nullable = false
@@ -138,10 +141,16 @@ variable "model_prices" {
   validation {
     condition = alltrue(flatten([
       for price in values(var.model_prices) : [
-        for usd in [price.input, price.output] : can(regex("^[0-9]+(\\.[0-9]+)?$", usd))
+        for usd in [price.input, price.output, price.cache_read, price.cache_write] :
+        can(regex("^[0-9]+(\\.[0-9]+)?$", usd)) if usd != null
       ]
     ]))
     error_message = "model_prices needs decimal strings, for example { input = \"2.00\", output = \"12.00\" }."
+  }
+
+  validation {
+    condition     = alltrue([for price in values(var.model_prices) : contains(["azure", "openai"], price.provider)])
+    error_message = "The provider of model_prices must be azure (Foundry) or openai (Scaleway, local model)."
   }
 }
 

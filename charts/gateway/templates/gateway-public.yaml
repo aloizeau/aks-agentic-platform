@@ -44,16 +44,18 @@ spec:
           - kind: Secret
             name: public-chat-tls
       allowedRoutes: *public-routes
-    {{- if .Values.public.kagentHost }}
-    - name: https-kagent
+    {{- range $ui := list "kagent" "grafana" "registry" }}
+    {{- with index $.Values.public (printf "%sHost" $ui) }}
+    - name: https-{{ $ui }}
       protocol: HTTPS
       port: 443
-      hostname: {{ .Values.public.kagentHost | quote }}
+      hostname: {{ . | quote }}
       tls:
         mode: Terminate
         certificateRefs:
           - kind: Secret
-            name: public-kagent-tls
+            name: public-{{ $ui }}-tls
       allowedRoutes: *public-routes
+    {{- end }}
     {{- end }}
 {{- end }}

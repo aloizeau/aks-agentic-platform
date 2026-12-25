@@ -16,9 +16,18 @@ limits:
 # One time series per user in the gateway metrics.
 metricsUserLabel: true
 
-# Model name -> { input, output }, USD per million tokens, as decimal strings.
+metrics:
+  # The published models, { name, family } each: the metrics get the labels
+  # "model" and "family", both "other" for any other name. Empty: no such label.
+  # Families: foundry, local-gpu, scaleway.
+  models: []
+
+# Provider (azure, openai) -> model name -> { input, output, cacheRead,
+# cacheWrite }, USD per million tokens, as decimal strings; the cache rates are
+# optional. "openai" is every OpenAI-compatible API: Scaleway, the local model.
 # A model that is not listed keeps the price of the catalog built into the proxy.
-modelPrices: {}
+modelCosts:
+  azure: {}
 
 # Agents of kagent as callers of the models. They carry no Entra ID token: Agent
 # Substrate signs theirs.
@@ -50,6 +59,9 @@ public:
   chatHost: ""
   # Host of the kagent interface. Empty: no listener for it.
   kagentHost: ""
+  # Same for Grafana and the agent registry.
+  grafanaHost: ""
+  registryHost: ""
   publicIpName: ""
   publicIpResourceGroup: ""
   acmeEmail: ""

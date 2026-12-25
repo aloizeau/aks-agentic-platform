@@ -76,7 +76,7 @@ Nothing is required: every variable below has a default. To change one, create `
 | `token_limit_per_user_per_hour` | `200000` | Tokens each user may consume per hour |
 | `request_limit_per_user_per_minute` | `60` | Requests each user may send per minute |
 | `metrics_user_label` | `true` | Labels the gateway metrics with the user, one time series per user |
-| `model_prices` | `{}` | Prices of the Foundry models in the cost metrics, in USD per million tokens. Empty: the catalog built into the gateway |
+| `model_prices` | `{}` | Prices in the cost metrics, in USD per million tokens, by the model name the provider returns (`gpt-6.1-terra`, not `gpt-medium`): `input`, `output`, optionally `cache_read`, `cache_write` and `provider` (`azure` by default, `openai` for Scaleway and the local model). Empty: the catalog built into the gateway |
 | `kagent_enabled` | `true` | Installs Agent Substrate, kagent, the agents and, with `public_exposure`, the kagent UI. `false`: the gateway and LibreChat only |
 | `agents` | `platform-guide` and `cluster-observer` | The agents to publish, 1 to 16. See [Agents](#agents) |
 | `agent_token_limit_per_hour` | `200000` | Tokens each agent may consume per hour, all its callers together |
@@ -256,7 +256,7 @@ Check the rest by hand.
 | Check | Command | Expected |
 |---|---|---|
 | Models accepted | `kubectl get agentgatewaymodels -A -o custom-columns="NAME:.metadata.name,ACCEPTED:.status.parents[*].conditions[?(@.type=='Accepted')].status,REFS:.status.parents[*].conditions[?(@.type=='ResolvedRefs')].status"` | `True` in both columns. A plain `kubectl get` does not show the status |
-| Policies accepted | `kubectl get agentgatewaypolicies -A` | `ACCEPTED` and `ATTACHED` are `True` for `models-jwt`, `models-rate-limit`, `gateway-metrics` (only with `metrics_user_label`) and, with kagent, `kagent-mcp` |
+| Policies accepted | `kubectl get agentgatewaypolicies -A` | `ACCEPTED` and `ATTACHED` are `True` for `models-jwt`, `models-rate-limit`, `gateway-metrics` (only with `metrics_user_label` or `monitoring_enabled`) and, with kagent, `kagent-mcp` |
 | Key Vault read | `kubectl get secretstores,externalsecrets -A` | `READY` is `True` everywhere |
 | Internal gateway not published | `kubectl -n agentgateway-system get service ai-gateway` | Type `ClusterIP`, no external IP |
 | Identity of the gateway | `kubectl -n agentgateway-system describe pod -l gateway.networking.k8s.io/gateway-name=ai-gateway` | The variables `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE` are set |
@@ -428,7 +428,7 @@ Alerts are e-mails at 50 % and 80 % of actual spend and 100 % of forecast. **It 
 - **About two agents can be awake at the same time**: there is one worker pod, limited to 2 vCPUs and 2 GiB, and each running agent takes up to 1 vCPU and 1 GiB. This is computed from the settings, not measured.
 - **The certificate authorities of Agent Substrate expire 365 days after the first deployment, and nothing renews them.** The agents stop working then. To replace them, see [charts/README.md](charts/README.md#replace-the-certificate-authorities).
 - **No custom message when a model has no backend.** Callers get HTTP 503 with the text `no backends available`.
-- **`model_prices` goes by the name the provider returns first**, then by the name sent to it, which is the Foundry deployment name. To override a model that the built-in catalog already prices, add the name Azure returns too.
+- **`model_prices` goes by the name the provider returns first**, then by the name sent to it, which is the Foundry deployment name. For a model that the built-in catalog already prices, use the name Azure returns. The rates you leave out, and the higher rates of long contexts, stay those of the catalog.
 - **A change to a local chart needs a version bump**, both in its `Chart.yaml` and in the matching `helm_release` of `terraform/platform/`. Without it, Terraform sees nothing to change.
 - **A successful apply does not prove that the custom resources work.** Helm does not check them: a refused model, policy or SecretStore does not fail its release. Run the commands of [Check after the deployment](#check-after-the-deployment). An agent that never becomes ready does not fail it either. If the LibreChat Secrets are missing, the `librechat` release fails after ten minutes, because its pods wait for them. `oauth2-proxy-kagent` behaves the same way.
 - **Do not rotate the generated secrets without resetting the MongoDB volume.** Raising `secret_version` (see [SECURITY.md](SECURITY.md#regenerating-secrets)) also regenerates `librechat-mongodb-root-password`. MongoDB keeps the old password in its volume, so LibreChat can no longer connect. See [After a rotation](#after-a-rotation) if it is already done. kagent and Agent Substrate also lose their database access until [their passwords are applied](charts/README.md#change-the-postgresql-passwords).

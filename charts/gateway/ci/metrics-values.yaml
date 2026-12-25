@@ -1,0 +1,12 @@
+# Fake values: CI also renders and validates the chart with these.
+metrics:
+  models:
+    - { name: gpt-high-foundry, family: foundry }
+    - { name: gpt-light-foundry, family: foundry }
+    - { name: phi-local-gpu, family: local-gpu }
+    - { name: mistral-scaleway, family: scaleway }
+modelCosts:
+  azure:
+    gpt-6-sol: { input: "2.20", output: "11.00", cacheRead: "0.22", cacheWrite: "2.75" }
+  openai:
+    mistral-small: { input: "0.15", output: "0.35" }
