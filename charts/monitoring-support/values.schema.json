@@ -14,10 +14,11 @@
     "callers": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["portalNamespace", "grafanaProxyInstance"],
+      "required": ["portalNamespace", "grafanaProxyInstance", "prometheusName"],
       "properties": {
         "portalNamespace": { "$ref": "#/definitions/dnsLabel" },
-        "grafanaProxyInstance": { "$ref": "#/definitions/dnsLabel" }
+        "grafanaProxyInstance": { "$ref": "#/definitions/dnsLabel" },
+        "prometheusName": { "$ref": "#/definitions/dnsLabel" }
       }
     }
   }

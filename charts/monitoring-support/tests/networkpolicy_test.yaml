@@ -8,10 +8,11 @@ set:
   callers:
     portalNamespace: portal-test
     grafanaProxyInstance: proxy-test
+    prometheusName: prometheus-test
 tests:
   # In "from", a namespace and a pod selector of one entry must both match. A pod
   # selector alone means the namespace of the policy.
-  - it: grafana_accepts_only_its_proxy_and_its_namespace
+  - it: grafana_accepts_only_its_proxy_and_prometheus
     asserts:
       - hasDocuments:
           count: 1
@@ -37,7 +38,10 @@ tests:
                     podSelector:
                       matchLabels:
                         app.kubernetes.io/instance: proxy-test
-                  - podSelector: {}
+                  - podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: prometheus
+                        operator.prometheus.io/name: prometheus-test
                 ports:
                   - protocol: TCP
                     port: 3000
@@ -55,3 +59,10 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/callers/portalNamespace'"
+
+  - it: refuses an empty Prometheus name, whose selector would match nothing
+    set:
+      callers.prometheusName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/callers/prometheusName'"

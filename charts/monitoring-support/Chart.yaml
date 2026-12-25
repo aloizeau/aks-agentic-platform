@@ -4,4 +4,4 @@ description: What kube-prometheus-stack needs next to it, the network policy tha
 type: application
 # Bump it with every template change: Terraform compares the version and the
 # values, not the templates. monitoring.tf pins the same.
-version: 0.1.0
+version: 0.2.0

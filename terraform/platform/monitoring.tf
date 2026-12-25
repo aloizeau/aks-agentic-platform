@@ -18,12 +18,14 @@ resource "helm_release" "monitoring_support" {
   name      = "monitoring-support"
   namespace = local.monitoring_namespace
   chart     = "${path.module}/../../charts/monitoring-support"
-  version   = "0.1.0"
+  version   = "0.2.0"
 
   values = [yamlencode({
     callers = {
       portalNamespace      = local.portal_namespace
       grafanaProxyInstance = local.grafana_proxy_instance
+      # The Prometheus object, named after the release below.
+      prometheusName = "kps-kube-prometheus-stack-prometheus"
     }
   })]
 
@@ -114,6 +116,8 @@ resource "helm_release" "kps" {
             skipReload      = true
             initDatasources = true
             watchMethod     = "LIST"
+            # Alertmanager is off: a data source would point to nothing.
+            alertmanager = { enabled = false }
           }
         }
       }
@@ -133,7 +137,10 @@ resource "helm_release" "kps" {
             header_property = "username"
             auto_sign_up    = true
           }
-          users = { auto_assign_org_role = "Viewer" }
+          # Otherwise Grafana creates a server administrator, "admin", whom a pod
+          # that reaches it could become with the header.
+          security = { disable_initial_admin_creation = true }
+          users    = { auto_assign_org_role = "Viewer" }
         }
       }
     })],

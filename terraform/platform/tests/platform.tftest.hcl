@@ -515,7 +515,7 @@ run "nothing_public_when_the_state_has_no_public_outputs" {
     error_message = "Missing public outputs must give empty strings, which the chart accepts when disabled."
   }
   assert {
-    condition     = length(helm_release.portal) == 0 && length(helm_release.oauth2_proxy_kagent) == 0
+    condition     = length(helm_release.portal) == 0 && length(helm_release.oauth2_proxy) == 0
     error_message = "A missing portal_client_id must not fail: there is no portal then."
   }
 }
@@ -2022,17 +2022,18 @@ run "no_portal_without_a_public_host" {
     condition = (
       length(kubernetes_namespace_v1.portal) == 0 &&
       length(helm_release.portal) == 0 &&
-      length(helm_release.oauth2_proxy_kagent) == 0
+      length(helm_release.oauth2_proxy) == 0
     )
     error_message = "Without a public host nothing of portal.tf may exist."
   }
 }
 
-run "no_portal_when_kagent_is_disabled" {
+run "no_portal_without_an_interface" {
   command = plan
 
   variables {
-    kagent_enabled = false
+    kagent_enabled     = false
+    monitoring_enabled = false
   }
 
   override_data {
@@ -2047,7 +2048,7 @@ run "no_portal_when_kagent_is_disabled" {
         gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
         librechat_client_id  = "33333333-0000-0000-0000-000000000002"
         portal_client_id     = "33333333-0000-0000-0000-000000000003"
-        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
@@ -2072,9 +2073,114 @@ run "no_portal_when_kagent_is_disabled" {
     condition = (
       length(kubernetes_namespace_v1.portal) == 0 &&
       length(helm_release.portal) == 0 &&
-      length(helm_release.oauth2_proxy_kagent) == 0
+      length(helm_release.oauth2_proxy) == 0
     )
-    error_message = "With kagent_enabled = false nothing of portal.tf may exist, public hosts or not."
+    error_message = "With no interface to publish, nothing of portal.tf may exist, public hosts or not."
+  }
+}
+
+run "portal_exists_without_kagent" {
+  command = plan
+
+  variables {
+    kagent_enabled     = false
+    monitoring_enabled = true
+  }
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_namespace_v1.portal) == 1 &&
+      length(helm_release.portal) == 1 &&
+      jsonencode(keys(helm_release.oauth2_proxy)) == jsonencode(["grafana"]) &&
+      helm_release.oauth2_proxy["grafana"].name == "oauth2-proxy-grafana"
+    )
+    error_message = "Without kagent, the portal must stay, for Grafana only."
+  }
+  assert {
+    condition     = jsonencode(keys(yamldecode(helm_release.portal[0].values[0]).uis)) == jsonencode(["grafana"])
+    error_message = "Without kagent, the portal chart must publish no route to its UI."
+  }
+}
+
+run "portal_exists_without_monitoring" {
+  command = plan
+
+  variables {
+    monitoring_enabled = false
+  }
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      jsonencode(keys(helm_release.oauth2_proxy)) == jsonencode(["kagent"]) &&
+      jsonencode(keys(yamldecode(helm_release.portal[0].values[0]).uis)) == jsonencode(["kagent"])
+    )
+    error_message = "Without monitoring, only the kagent UI is published."
   }
 }
 
@@ -2094,7 +2200,7 @@ run "portal_release" {
         gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
         librechat_client_id  = "33333333-0000-0000-0000-000000000002"
         portal_client_id     = "33333333-0000-0000-0000-000000000003"
-        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
@@ -2145,6 +2251,12 @@ run "portal_release" {
         identityClientId    = "11111111-0000-0000-0000-000000000007"
         applicationClientId = "33333333-0000-0000-0000-000000000003"
         uis = {
+          grafana = {
+            host             = "grafana.example.org"
+            cookieSecretName = "oauth2-cookie-grafana"
+            listener         = "https-grafana"
+            service          = "oauth2-proxy-grafana"
+          }
           kagent = {
             host             = "kagent.example.org"
             cookieSecretName = "oauth2-cookie-kagent"
@@ -2162,10 +2274,11 @@ run "portal_release" {
       length(helm_release.portal) == 1 &&
       strcontains(split("\n}\n", split("resource \"helm_release\" \"portal\" {", file("portal.tf"))[1])[0], "helm_release.external_secrets,") &&
       strcontains(split("\n}\n", split("resource \"helm_release\" \"portal\" {", file("portal.tf"))[1])[0], "helm_release.gateway,") &&
-      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy_kagent\" {", file("portal.tf"))[1])[0], "helm_release.portal,") &&
-      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy_kagent\" {", file("portal.tf"))[1])[0], "helm_release.kagent,")
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.portal,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.kagent,") &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.kps,")
     )
-    error_message = "portal follows External Secrets and gateway; oauth2-proxy follows portal and kagent."
+    error_message = "portal follows External Secrets and gateway; each oauth2-proxy follows portal, kagent and kps."
   }
 }
 
@@ -2207,13 +2320,13 @@ run "oauth2_proxy_is_pinned" {
 
   assert {
     condition = (
-      helm_release.oauth2_proxy_kagent[0].name == "oauth2-proxy-kagent" &&
-      helm_release.oauth2_proxy_kagent[0].namespace == "portal" &&
-      helm_release.oauth2_proxy_kagent[0].repository == "https://oauth2-proxy.github.io/manifests" &&
-      helm_release.oauth2_proxy_kagent[0].chart == "oauth2-proxy" &&
-      helm_release.oauth2_proxy_kagent[0].version == "10.7.4" &&
-      helm_release.oauth2_proxy_kagent[0].wait == true &&
-      helm_release.oauth2_proxy_kagent[0].atomic == true
+      helm_release.oauth2_proxy["kagent"].name == "oauth2-proxy-kagent" &&
+      helm_release.oauth2_proxy["kagent"].namespace == "portal" &&
+      helm_release.oauth2_proxy["kagent"].repository == "https://oauth2-proxy.github.io/manifests" &&
+      helm_release.oauth2_proxy["kagent"].chart == "oauth2-proxy" &&
+      helm_release.oauth2_proxy["kagent"].version == "10.7.4" &&
+      helm_release.oauth2_proxy["kagent"].wait == true &&
+      helm_release.oauth2_proxy["kagent"].atomic == true
     )
     error_message = "oauth2-proxy must be chart 10.7.4. The chart names its Service after the release: the route expects oauth2-proxy-kagent."
   }
@@ -2257,27 +2370,27 @@ run "oauth2_proxy_uses_federated_auth_and_no_secret" {
 
   assert {
     condition = (
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["provider"] == "entra-id" &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["entra-id-federated-token-auth"] == true &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["oidc-issuer-url"] == "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0" &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).podLabels == { "azure.workload.identity/use" = "true" }
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["provider"] == "entra-id" &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["entra-id-federated-token-auth"] == true &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["oidc-issuer-url"] == "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0" &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).podLabels == { "azure.workload.identity/use" = "true" }
     )
     error_message = "oauth2-proxy must sign in with the token the workload identity webhook projects."
   }
 
   assert {
     condition = (
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).serviceAccount == { enabled = false, name = "oauth2-proxy", automountServiceAccountToken = false } &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).config.existingSecret == "oauth2-proxy-kagent" &&
-      jsonencode(yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).config.requiredSecretKeys) == jsonencode(["client-id", "cookie-secret"])
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).serviceAccount == { enabled = false, name = "oauth2-proxy", automountServiceAccountToken = false } &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).config.existingSecret == "oauth2-proxy-kagent" &&
+      jsonencode(yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).config.requiredSecretKeys) == jsonencode(["client-id", "cookie-secret"])
     )
     error_message = "The ServiceAccount and the Secret come from the portal chart, without a client secret or a token for the Kubernetes API."
   }
 
   assert {
     condition = (
-      !strcontains(helm_release.oauth2_proxy_kagent[0].values[0], "client-secret") &&
-      !strcontains(helm_release.oauth2_proxy_kagent[0].values[0], "clientSecret")
+      !strcontains(helm_release.oauth2_proxy["kagent"].values[0], "client-secret") &&
+      !strcontains(helm_release.oauth2_proxy["kagent"].values[0], "clientSecret")
     )
     error_message = "No client secret anywhere in the values."
   }
@@ -2321,26 +2434,26 @@ run "oauth2_proxy_passes_the_id_token" {
 
   assert {
     condition = (
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["pass-authorization-header"] == true &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["scope"] == "openid profile email" &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["api-route"] == "^/(api|a2a|mcp)"
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["pass-authorization-header"] == true &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["scope"] == "openid profile email" &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["api-route"] == "^/(api|a2a|mcp)"
     )
     error_message = "kagent reads the user from the ID token, and the UI expects 401 on its API, not a redirect."
   }
 
   assert {
     condition = (
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["upstream"] == "http://kagent-ui.kagent.svc.cluster.local:8080" &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["email-domain"] == "*" &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).config.forceLegacyConfig == false
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["upstream"] == "http://kagent-ui.kagent.svc.cluster.local:8080" &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["email-domain"] == "*" &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).config.forceLegacyConfig == false
     )
     error_message = "The flags are the only configuration: the chart must not write a file with its own upstreams."
   }
 
   assert {
     condition = (
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["reverse-proxy"] == true &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["trusted-proxy-ip"] == "10.244.0.0/16"
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["reverse-proxy"] == true &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["trusted-proxy-ip"] == "10.244.0.0/16"
     )
     error_message = "Forwarded headers count only from pods, where the public gateway runs."
   }
@@ -2384,10 +2497,10 @@ run "cookie_lives_55_minutes" {
 
   assert {
     condition = (
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["cookie-expire"] == "55m" &&
-      !contains(keys(yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs), "cookie-refresh") &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["cookie-secure"] == true &&
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["cookie-samesite"] == "lax"
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["cookie-expire"] == "55m" &&
+      !contains(keys(yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs), "cookie-refresh") &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["cookie-secure"] == true &&
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["cookie-samesite"] == "lax"
     )
     error_message = "The session must end before the ID token it carries, about an hour. There is no refresh token."
   }
@@ -2408,7 +2521,7 @@ run "oauth2_proxy_flags_are_the_expected_ones" {
         gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
         librechat_client_id  = "33333333-0000-0000-0000-000000000002"
         portal_client_id     = "33333333-0000-0000-0000-000000000003"
-        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org" }
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
         key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
@@ -2429,37 +2542,225 @@ run "oauth2_proxy_flags_are_the_expected_ones" {
     }
   }
 
-  # The whole list: skip-auth-regex, skip-auth-route, skip-jwt-bearer-tokens,
+  # The whole list, for every interface: skip-auth-regex, skip-auth-route, skip-jwt-bearer-tokens,
   # trusted-ip or skip-auth-strip-headers would let requests through, or their
   # headers, without a sign-in.
   assert {
-    condition = jsonencode(sort(keys(yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs))) == jsonencode([
-      "api-route",
-      "code-challenge-method",
-      "cookie-expire",
-      "cookie-samesite",
-      "cookie-secure",
-      "email-domain",
-      "entra-id-federated-token-auth",
-      "insecure-oidc-skip-nonce",
-      "oidc-email-claim",
-      "oidc-issuer-url",
-      "pass-authorization-header",
-      "provider",
-      "redirect-url",
-      "reverse-proxy",
-      "scope",
-      "skip-provider-button",
-      "trusted-proxy-ip",
-      "upstream",
-    ])
+    condition = jsonencode({
+      for name, release in helm_release.oauth2_proxy : name => sort(keys(yamldecode(release.values[0]).extraArgs))
+      }) == jsonencode({
+      grafana = [
+        "code-challenge-method",
+        "cookie-expire",
+        "cookie-samesite",
+        "cookie-secure",
+        "email-domain",
+        "entra-id-federated-token-auth",
+        "insecure-oidc-skip-nonce",
+        "oidc-email-claim",
+        "oidc-issuer-url",
+        "provider",
+        "redirect-url",
+        "reverse-proxy",
+        "scope",
+        "skip-provider-button",
+        "trusted-proxy-ip",
+        "upstream",
+      ]
+      kagent = [
+        "api-route",
+        "code-challenge-method",
+        "cookie-expire",
+        "cookie-samesite",
+        "cookie-secure",
+        "email-domain",
+        "entra-id-federated-token-auth",
+        "insecure-oidc-skip-nonce",
+        "oidc-email-claim",
+        "oidc-issuer-url",
+        "pass-authorization-header",
+        "provider",
+        "redirect-url",
+        "reverse-proxy",
+        "scope",
+        "skip-provider-button",
+        "trusted-proxy-ip",
+        "upstream",
+      ]
+    })
     error_message = "A flag was added or removed: check that nothing bypasses the sign-in, then update this list."
+  }
+
+  # The chart has other ways in: extraEnv, a configuration file, alphaConfig,
+  # htpasswdFile. None of them may appear.
+  assert {
+    condition = alltrue([
+      for release in values(helm_release.oauth2_proxy) :
+      length(release.values) == 1 &&
+      jsonencode(keys(yamldecode(release.values[0]))) == jsonencode(["config", "extraArgs", "podLabels", "resources", "serviceAccount"]) &&
+      jsonencode(keys(yamldecode(release.values[0]).config)) == jsonencode(["existingSecret", "forceLegacyConfig", "requiredSecretKeys"])
+    ])
+    error_message = "The flags above must stay the only configuration of oauth2-proxy."
   }
 
   # oauth2-proxy skips this check by default.
   assert {
-    condition     = try(yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["insecure-oidc-skip-nonce"], true) == false
+    condition = alltrue([
+      for release in values(helm_release.oauth2_proxy) :
+      try(yamldecode(release.values[0]).extraArgs["insecure-oidc-skip-nonce"], true) == false
+    ])
     error_message = "The nonce of the ID token must be verified."
+  }
+}
+
+# This release may already exist: moved keeps it, and the same values leave it
+# untouched. Bytes, not a decoded copy: Helm compares the text.
+run "kagent_proxy_keeps_its_address" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      contains(keys(helm_release.oauth2_proxy), "kagent") &&
+      strcontains(
+        replace(file("portal.tf"), "/\\s+/", " "),
+        "moved { from = helm_release.oauth2_proxy_kagent[0] to = helm_release.oauth2_proxy[\"kagent\"] }"
+      )
+    )
+    error_message = "Without the moved block, Terraform would delete the proxy of kagent and create it again."
+  }
+  assert {
+    condition = (
+      length(helm_release.oauth2_proxy["kagent"].values) == 1 &&
+      helm_release.oauth2_proxy["kagent"].timeout == 600 &&
+      helm_release.oauth2_proxy["kagent"].values[0] == yamlencode({
+        config = {
+          existingSecret     = "oauth2-proxy-kagent"
+          requiredSecretKeys = ["client-id", "cookie-secret"]
+          forceLegacyConfig  = false
+        }
+        serviceAccount = { enabled = false, name = "oauth2-proxy", automountServiceAccountToken = false }
+        podLabels      = { "azure.workload.identity/use" = "true" }
+        extraArgs = {
+          provider                        = "entra-id"
+          "entra-id-federated-token-auth" = true
+          "oidc-issuer-url"               = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0"
+          "redirect-url"                  = "https://kagent.example.org/oauth2/callback"
+          scope                           = "openid profile email"
+          "code-challenge-method"         = "S256"
+          "skip-provider-button"          = true
+          "insecure-oidc-skip-nonce"      = false
+          "email-domain"                  = "*"
+          "oidc-email-claim"              = "preferred_username"
+          upstream                        = "http://kagent-ui.kagent.svc.cluster.local:8080"
+          "pass-authorization-header"     = true
+          "api-route"                     = "^/(api|a2a|mcp)"
+          "reverse-proxy"                 = true
+          "trusted-proxy-ip"              = "10.244.0.0/16"
+          "cookie-expire"                 = "55m"
+          "cookie-secure"                 = true
+          "cookie-samesite"               = "lax"
+        }
+        resources = { requests = { cpu = "10m", memory = "64Mi" } }
+      })
+    )
+    error_message = "The values of the kagent proxy must not change with the number of interfaces."
+  }
+}
+
+# Grafana reads the name in X-Forwarded-Preferred-Username, which oauth2-proxy
+# sends by default. The ID token would be of no use to it.
+run "grafana_proxy_sends_no_bearer" {
+  command = plan
+
+  override_data {
+    target          = data.terraform_remote_state.azure
+    override_during = plan
+    values = {
+      outputs = {
+        tenant_id            = "00000000-0000-0000-0000-000000000000"
+        resource_group_name  = "rg-agtevt"
+        cluster_name         = "aks-agtevt"
+        gateway_api_audience = "33333333-0000-0000-0000-000000000001"
+        gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
+        librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
+        public_hosts         = { chat = "agents.example.org", kagent = "kagent.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
+        public_ip_name       = "pip-agtevt"
+        acme_email           = "acme@example.org"
+        key_vault_uri        = "https://kv-agtevt.vault.azure.net/"
+        models               = { gpt-light = { deployment = "gpt-light" }, gpt-medium = { deployment = "gpt-medium" } }
+        foundry_account_name = "aif-agtevt"
+        foundry_project_name = "proj-agtevt"
+        workload_identities = {
+          gateway        = { client_id = "11111111-0000-0000-0000-000000000001" }
+          gateway-public = { client_id = "11111111-0000-0000-0000-000000000002" }
+          librechat      = { client_id = "11111111-0000-0000-0000-000000000003" }
+          kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
+          substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
+          db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
+        }
+        postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
+      }
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for flag in ["pass-authorization-header", "pass-access-token", "pass-user-headers", "pass-basic-auth"] :
+      !contains(keys(yamldecode(helm_release.oauth2_proxy["grafana"].values[0]).extraArgs), flag)
+    ])
+    error_message = "Grafana must receive the name of the user and no token."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.oauth2_proxy["grafana"].values[0]).extraArgs["upstream"] == "http://kps-grafana.monitoring.svc.cluster.local:80" &&
+      yamldecode(helm_release.oauth2_proxy["grafana"].values[0]).extraArgs["redirect-url"] == "https://grafana.example.org/oauth2/callback" &&
+      yamldecode(helm_release.oauth2_proxy["grafana"].values[0]).extraArgs["cookie-expire"] == "55m" &&
+      yamldecode(helm_release.oauth2_proxy["grafana"].values[0]).config.existingSecret == "oauth2-proxy-grafana"
+    )
+    error_message = "The proxy of Grafana must use its own host and cookie secret."
+  }
+  # The chart sets the label app.kubernetes.io/instance to the release name.
+  assert {
+    condition = (
+      helm_release.oauth2_proxy["grafana"].name == yamldecode(helm_release.monitoring_support[0].values[0]).callers.grafanaProxyInstance &&
+      helm_release.oauth2_proxy["grafana"].namespace == yamldecode(helm_release.monitoring_support[0].values[0]).callers.portalNamespace
+    )
+    error_message = "The network policy of Grafana must let this very proxy in."
   }
 }
 
@@ -2501,7 +2802,7 @@ run "redirect_url_is_the_kagent_host" {
 
   assert {
     condition = (
-      yamldecode(helm_release.oauth2_proxy_kagent[0].values[0]).extraArgs["redirect-url"] == "https://kagent.example.org/oauth2/callback"
+      yamldecode(helm_release.oauth2_proxy["kagent"].values[0]).extraArgs["redirect-url"] == "https://kagent.example.org/oauth2/callback"
     )
     error_message = "The redirect URL must be the one phase 1 registers on the portal application."
   }
@@ -2550,9 +2851,10 @@ run "kps_is_pinned_and_named" {
       callers = {
         portalNamespace      = "portal"
         grafanaProxyInstance = "oauth2-proxy-grafana"
+        prometheusName       = "kps-kube-prometheus-stack-prometheus"
       }
     })
-    error_message = "Only the oauth2-proxy of Grafana, in portal, may reach Grafana from outside its namespace."
+    error_message = "Only the oauth2-proxy of Grafana, in portal, and the Prometheus of kps may reach Grafana."
   }
   assert {
     condition     = output.monitoring_enabled == true
@@ -2711,6 +3013,7 @@ run "grafana_trusts_its_proxy_with_a_public_host" {
         gateway_api_audience = "33333333-0000-0000-0000-000000000001"
         gateway_scope        = "api://33333333-0000-0000-0000-000000000001/agents.invoke"
         librechat_client_id  = "33333333-0000-0000-0000-000000000002"
+        portal_client_id     = "33333333-0000-0000-0000-000000000003"
         public_hosts         = { chat = "agents.example.org", grafana = "grafana.example.org", registry = "registry.example.org" }
         public_ip_name       = "pip-agtevt"
         acme_email           = "acme@example.org"
@@ -2725,6 +3028,7 @@ run "grafana_trusts_its_proxy_with_a_public_host" {
           kagent         = { client_id = "11111111-0000-0000-0000-000000000004", name = "id-agtevt-kagent" }
           substrate      = { client_id = "11111111-0000-0000-0000-000000000005", name = "id-agtevt-substrate" }
           db-prep        = { client_id = "11111111-0000-0000-0000-000000000006", name = "id-agtevt-db-prep" }
+          portal         = { client_id = "11111111-0000-0000-0000-000000000007" }
         }
         postgres_fqdn = "pg-agtevt.postgres.database.azure.com"
       }
@@ -2746,12 +3050,13 @@ run "grafana_trusts_its_proxy_with_a_public_host" {
               header_property = "username"
               auto_sign_up    = true
             }
-            users = { auto_assign_org_role = "Viewer" }
+            security = { disable_initial_admin_creation = true }
+            users    = { auto_assign_org_role = "Viewer" }
           }
         }
       })
     )
-    error_message = "With a public host Grafana must take the user from its proxy, as Viewer, and offer no other sign-in."
+    error_message = "With a public host Grafana must take the user from its proxy, as Viewer, offer no other sign-in, and have no built-in admin that the header could claim."
   }
   assert {
     condition     = local.grafana_host == "grafana.example.org" && local.registry_host == "registry.example.org"
@@ -2771,6 +3076,7 @@ run "grafana_sidecars_do_not_need_basic_auth" {
         skipReload      = true
         initDatasources = true
         watchMethod     = "LIST"
+        alertmanager    = { enabled = false }
       }) &&
       jsonencode(yamldecode(helm_release.kps[0].values[0]).grafana.sidecar.dashboards) == jsonencode({
         skipReload       = true
@@ -2778,7 +3084,7 @@ run "grafana_sidecars_do_not_need_basic_auth" {
         provider         = { foldersFromFilesStructure = true }
       })
     )
-    error_message = "The sidecars must not call the Grafana API, and the data sources must be listed once at start."
+    error_message = "The sidecars must not call the Grafana API, the data sources must be listed once at start, and none may point to Alertmanager, which is off."
   }
 }
 

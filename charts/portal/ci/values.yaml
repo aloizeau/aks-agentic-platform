@@ -1,4 +1,4 @@
-# Fake values: the kagent UI published on the public gateway.
+# Fake values: two UIs published on the public gateway.
 keyVaultUrl: https://kv-example.vault.azure.net/
 uis:
   kagent:
@@ -6,3 +6,10 @@ uis:
     cookieSecretName: oauth2-cookie-kagent
     listener: https-kagent
     service: oauth2-proxy-kagent
+  grafana:
+    host: grafana.example.org
+    cookieSecretName: oauth2-cookie-grafana
+    listener: https-grafana
+    service: oauth2-proxy-grafana
+    # Not limited in Terraform: here to check a route with methods.
+    methods: [GET, HEAD]

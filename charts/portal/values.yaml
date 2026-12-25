@@ -15,4 +15,6 @@ applicationClientId: 00000000-0000-0000-0000-000000000000
 #     cookieSecretName: oauth2-cookie-kagent  # secret in Key Vault
 #     listener: https-kagent                  # listener of public-gateway
 #     service: oauth2-proxy-kagent            # Service of its oauth2-proxy
+#     methods: [GET, HEAD]                    # optional, every method without it.
+#                                             # The sign-in needs GET only.
 uis: {}

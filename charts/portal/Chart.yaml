@@ -4,5 +4,5 @@ description: What oauth2-proxy needs in front of the admin UIs, its ServiceAccou
 type: application
 # Bump it with every template change: Terraform compares the version and the
 # values, not the templates. portal.tf pins the same.
-version: 0.1.0
+version: 0.2.0
 appVersion: "7.15.6"

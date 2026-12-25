@@ -1,8 +1,41 @@
-# Sign-in with Entra ID in front of the kagent UI, which has none of its own:
-# public gateway, oauth2-proxy, kagent-ui. Only when kagent has a public host:
-# without one, phase 1 creates no portal application and portal_client_id is null.
+# Sign-in with Entra ID in front of the admin UIs: public gateway, one
+# oauth2-proxy per UI, the UI. kagent has no sign-in of its own, and Grafana
+# trusts the name its proxy sends. Only for the UIs that are installed and have a
+# public host: without one, phase 1 creates no portal application and
+# portal_client_id is null.
 locals {
-  portal_enabled = var.kagent_enabled && local.kagent_host != null
+  uis = {
+    for name, ui in {
+      kagent = var.kagent_enabled ? {
+        host          = local.kagent_host
+        cookie_secret = "oauth2-cookie-kagent"
+        listener      = "https-kagent"
+        upstream      = "http://kagent-ui.${local.kagent_namespace}.svc.cluster.local:8080"
+        extra_args = {
+          # The ID token, from which the kagent controller reads the user.
+          "pass-authorization-header" = true
+          # The UI expects 401 from its API, not a redirect to the sign-in page.
+          "api-route" = "^/(api|a2a|mcp)"
+        }
+        # null: every HTTP method.
+        methods = null
+      } : null
+
+      # Grafana reads the user in X-Forwarded-Preferred-Username, which
+      # oauth2-proxy sends by default: it needs no token.
+      grafana = var.monitoring_enabled ? {
+        host          = local.grafana_host
+        cookie_secret = "oauth2-cookie-grafana"
+        listener      = "https-grafana"
+        upstream      = "http://kps-grafana.${local.monitoring_namespace}.svc.cluster.local:80"
+        extra_args    = {}
+        methods       = null
+      } : null
+    } : name => ui if try(ui.host, null) != null
+  }
+
+  # Nothing without a public host, nor with every UI turned off.
+  portal_enabled = length(local.uis) > 0
 }
 
 resource "kubernetes_namespace_v1" "portal" {
@@ -22,7 +55,7 @@ resource "helm_release" "portal" {
   name      = "portal"
   namespace = local.portal_namespace
   chart     = "${path.module}/../../charts/portal"
-  version   = "0.1.0"
+  version   = "0.2.0"
 
   values = [yamlencode({
     keyVaultUrl = local.azure.key_vault_uri
@@ -31,12 +64,12 @@ resource "helm_release" "portal" {
     identityClientId    = local.azure.workload_identities["portal"].client_id
     applicationClientId = local.azure.portal_client_id
     uis = {
-      kagent = {
-        host             = local.kagent_host
-        cookieSecretName = "oauth2-cookie-kagent"
-        listener         = "https-kagent"
-        service          = "oauth2-proxy-kagent"
-      }
+      for name, ui in local.uis : name => merge({
+        host             = ui.host
+        cookieSecretName = ui.cookie_secret
+        listener         = ui.listener
+        service          = "oauth2-proxy-${name}"
+      }, ui.methods == null ? {} : { methods = ui.methods })
     }
   })]
 
@@ -50,11 +83,17 @@ resource "helm_release" "portal" {
   ]
 }
 
-resource "helm_release" "oauth2_proxy_kagent" {
-  count = local.portal_enabled ? 1 : 0
+moved {
+  from = helm_release.oauth2_proxy_kagent[0]
+  to   = helm_release.oauth2_proxy["kagent"]
+}
 
-  # Also the name of the Service, which the route of the portal chart targets.
-  name       = "oauth2-proxy-kagent"
+resource "helm_release" "oauth2_proxy" {
+  for_each = local.uis
+
+  # Also the name of the Service, which the route of the portal chart targets,
+  # and the label by which the network policy of Grafana knows its proxy.
+  name       = "oauth2-proxy-${each.key}"
   namespace  = local.portal_namespace
   repository = "https://oauth2-proxy.github.io/manifests"
   chart      = "oauth2-proxy"
@@ -62,7 +101,7 @@ resource "helm_release" "oauth2_proxy_kagent" {
 
   values = [yamlencode({
     config = {
-      existingSecret     = "oauth2-proxy-kagent"
+      existingSecret     = "oauth2-proxy-${each.key}"
       requiredSecretKeys = ["client-id", "cookie-secret"]
       # No configuration file: the chart would write its own email_domains and
       # upstreams there. The flags below are the whole configuration.
@@ -75,11 +114,11 @@ resource "helm_release" "oauth2_proxy_kagent" {
     serviceAccount = { enabled = false, name = "oauth2-proxy", automountServiceAccountToken = false }
     podLabels      = { "azure.workload.identity/use" = "true" }
 
-    extraArgs = {
+    extraArgs = merge({
       provider                        = "entra-id"
       "entra-id-federated-token-auth" = true
       "oidc-issuer-url"               = "https://login.microsoftonline.com/${local.azure.tenant_id}/v2.0"
-      "redirect-url"                  = "https://${local.kagent_host}/oauth2/callback"
+      "redirect-url"                  = "https://${each.value.host}/oauth2/callback"
       scope                           = "openid profile email"
       "code-challenge-method"         = "S256"
       "skip-provider-button"          = true
@@ -93,11 +132,7 @@ resource "helm_release" "oauth2_proxy_kagent" {
       # claim only to accounts that have one. This one is always there.
       "oidc-email-claim" = "preferred_username"
 
-      upstream = "http://kagent-ui.${local.kagent_namespace}.svc.cluster.local:8080"
-      # The ID token, from which the kagent controller reads the user.
-      "pass-authorization-header" = true
-      # The UI expects 401 from its API, not a redirect to the sign-in page.
-      "api-route" = "^/(api|a2a|mcp)"
+      upstream = each.value.upstream
 
       # Forwarded headers count only from pods: the public gateway is one.
       "reverse-proxy"    = true
@@ -108,7 +143,7 @@ resource "helm_release" "oauth2_proxy_kagent" {
       "cookie-expire"   = "55m"
       "cookie-secure"   = true
       "cookie-samesite" = "lax"
-    }
+    }, each.value.extra_args)
 
     resources = { requests = { cpu = "10m", memory = "64Mi" } }
   })]
@@ -120,8 +155,11 @@ resource "helm_release" "oauth2_proxy_kagent" {
   atomic  = true
   timeout = 600
 
+  # Terraform orders the whole resource, not each instance: every proxy waits for
+  # every UI.
   depends_on = [
     helm_release.portal,
     helm_release.kagent,
+    helm_release.kps,
   ]
 }

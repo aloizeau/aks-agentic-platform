@@ -17,9 +17,18 @@ spec:
     - {{ $ui.host | quote }}
   rules:
     - matches:
+        {{- if hasKey $ui "methods" }}
+        {{- range $ui.methods }}
         - path:
             type: PathPrefix
             value: /
+          method: {{ . }}
+        {{- end }}
+        {{- else }}
+        - path:
+            type: PathPrefix
+            value: /
+        {{- end }}
       # TLS ends at the gateway: tell oauth2-proxy the request came over HTTPS,
       # whatever the client sent.
       filters:

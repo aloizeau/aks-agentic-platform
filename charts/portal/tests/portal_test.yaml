@@ -185,6 +185,60 @@ tests:
         documentIndex: 1
         template: httproute.yaml
 
+  # One match per method: a request that fits none gets 404 from the gateway.
+  - it: route_accepts_only_the_methods_of_its_ui
+    template: httproute.yaml
+    set:
+      uis:
+        registry:
+          host: registry.example.org
+          cookieSecretName: oauth2-cookie-registry
+          listener: https-registry
+          service: oauth2-proxy-registry
+          methods: [GET, HEAD]
+    asserts:
+      - lengthEqual:
+          path: spec.rules
+          count: 1
+        documentIndex: 1
+      - equal:
+          path: spec.rules[0].matches
+          value:
+            - path:
+                type: PathPrefix
+                value: /
+              method: GET
+            - path:
+                type: PathPrefix
+                value: /
+              method: HEAD
+        documentIndex: 1
+      # The other UI has no list: every method, as before.
+      - equal:
+          path: spec.rules[0].matches
+          value:
+            - path:
+                type: PathPrefix
+                value: /
+        documentIndex: 0
+
+  # An empty list would render a route without a match, which takes everything.
+  - it: refuses an empty list of methods
+    template: httproute.yaml
+    set:
+      uis.kagent.methods: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/uis/kagent/methods'"
+
+  - it: refuses an unknown method
+    template: httproute.yaml
+    set:
+      uis.kagent.methods: [get]
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/uis/kagent/methods/0'"
+
   - it: refuses values that are not a vault URL or a GUID
     template: secretstore.yaml
     set:

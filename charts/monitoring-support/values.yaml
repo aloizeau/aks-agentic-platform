@@ -1,10 +1,12 @@
 # terraform/platform/monitoring.tf sets every value. The defaults below are the
 # real names, so that "helm lint" and "helm template" run on the chart alone.
 
-# Who may reach Grafana, besides the pods of its own namespace.
+# Who may reach Grafana, and nobody else.
 callers:
   # Namespace of the proxies that sign users in.
   portalNamespace: portal
   # Release name of the oauth2-proxy of Grafana: the label
   # app.kubernetes.io/instance of its pods.
   grafanaProxyInstance: oauth2-proxy-grafana
+  # Name of the Prometheus object of kube-prometheus-stack, in this namespace.
+  prometheusName: kps-kube-prometheus-stack-prometheus

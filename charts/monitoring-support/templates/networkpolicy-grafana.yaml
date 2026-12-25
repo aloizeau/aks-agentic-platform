@@ -22,8 +22,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/instance: {{ .Values.callers.grafanaProxyInstance | quote }}
-        # This namespace: Prometheus reads the metrics of Grafana.
-        - podSelector: {}
+        # Prometheus, in this namespace, reads the metrics of Grafana. The sidecars
+        # of Grafana share its pod, which no policy filters. These labels are set by
+        # the Prometheus operator, not by the chart.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              operator.prometheus.io/name: {{ .Values.callers.prometheusName | quote }}
       ports:
         - protocol: TCP
           port: 3000
