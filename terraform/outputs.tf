@@ -39,9 +39,6 @@ output "models" {
 output "foundry_account_name" { value = module.ai.foundry_account_name }
 output "foundry_project_name" { value = module.ai.foundry_project_name }
 
-output "gpu_enabled" { value = var.gpu_enabled }
-output "gpu_instance_type" { value = var.gpu_instance_type }
-
 output "workload_identities" {
   description = "client_id, principal_id and name of the managed identity of each workload."
   value       = module.identity.workload_identities

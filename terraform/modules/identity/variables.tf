@@ -36,6 +36,16 @@ variable "workload_identities" {
   }))
 }
 
+variable "additional_federations" {
+  description = "Further namespace and service account pairs trusted by an identity of workload_identities (identity is its key), keyed by a logical name of their own."
+  type = map(object({
+    identity        = string
+    namespace       = string
+    service_account = string
+  }))
+  default = {}
+}
+
 variable "public_hosts" {
   description = "Public host names (chat, grafana, kagent, registry), or null when nothing is public."
   type        = map(string)

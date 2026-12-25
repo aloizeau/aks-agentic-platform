@@ -84,6 +84,21 @@ resource "azurerm_federated_identity_credential" "workload" {
   audience = [local.token_exchange_audience]
 }
 
+# The other service accounts of an identity. A resource of their own, so that the
+# addresses above never change, and one write at a time: Azure refuses
+# concurrent writes of federated credentials on the same identity.
+resource "azurerm_federated_identity_credential" "additional" {
+  for_each = var.additional_federations
+
+  name                      = "fic-${each.key}"
+  user_assigned_identity_id = azurerm_user_assigned_identity.workload[each.value.identity].id
+  issuer                    = var.oidc_issuer_url
+  subject                   = "system:serviceaccount:${each.value.namespace}:${each.value.service_account}"
+  audience                  = [local.token_exchange_audience]
+
+  depends_on = [azurerm_federated_identity_credential.workload]
+}
+
 # -----------------------------------------------------------------------------
 # Entra ID applications for end-user sign-in.
 #   - the API app (agentgateway) defines the scope and is the token audience

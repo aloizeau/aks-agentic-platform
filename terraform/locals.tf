@@ -32,6 +32,12 @@ locals {
     grafana        = { namespace = "monitoring", service_account = "kps-grafana" }
   }
 
+  # An identity used from a second namespace: the database preparation also
+  # creates the role of agentregistry, in its namespace.
+  additional_federations = {
+    db-prep-agentregistry = { identity = "db-prep", namespace = "agentregistry", service_account = "db-prep" }
+  }
+
   # Key Vault inventory. {}: 32 alphanumeric characters.
   generated_secrets = {
     pg-kagent-owner        = {}

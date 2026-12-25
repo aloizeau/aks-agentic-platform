@@ -9,6 +9,16 @@ output "workload_identities" {
   }
 }
 
+output "federated_subjects" {
+  description = "Service account subjects each identity trusts."
+  value = {
+    for k in keys(var.workload_identities) : k => toset(concat(
+      [azurerm_federated_identity_credential.workload[k].subject],
+      [for a, f in var.additional_federations : azurerm_federated_identity_credential.additional[a].subject if f.identity == k],
+    ))
+  }
+}
+
 output "entra_issuer" {
   description = "v2.0 issuer. The gateway must match this exactly against the token's iss claim."
   value       = "https://login.microsoftonline.com/${var.tenant_id}/v2.0"

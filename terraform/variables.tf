@@ -107,18 +107,6 @@ variable "model_deployments" {
   }
 }
 
-variable "gpu_enabled" {
-  description = "Run the self-hosted model on a GPU node (KAITO Workspace, phase 2). The add-on itself is free and always installed."
-  type        = bool
-  default     = false
-}
-
-variable "gpu_instance_type" {
-  description = "VM size of the GPU node."
-  type        = string
-  default     = "Standard_NV36ads_A10_v5"
-}
-
 # -----------------------------------------------------------------------------
 # Public exposure
 # -----------------------------------------------------------------------------

@@ -11,7 +11,7 @@ module "foundation" {
   tags      = local.tags
   tenant_id = data.azurerm_client_config.current.tenant_id
 
-  # The KAITO add-on is free: gpu_enabled only drives the GPU node (phase 2).
+  # The KAITO add-on is free. The GPU node it can create is not part of phase 1.
   ai_toolchain_operator_enabled = true
   public_ip_enabled             = var.public_exposure != null
 
@@ -43,6 +43,7 @@ module "identity" {
   oidc_issuer_url     = module.foundation.oidc_issuer_url
 
   workload_identities             = local.workload_identities
+  additional_federations          = local.additional_federations
   public_hosts                    = local.public_hosts
   authorized_principal_object_ids = var.authorized_principal_object_ids
 }

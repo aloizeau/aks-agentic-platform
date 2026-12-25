@@ -80,7 +80,3 @@ aks_api_authorized_ip_ranges = ["203.0.113.10/32"]
 #     capacity      = 50
 #   }
 # }
-
-# Self-hosted model on a GPU node (phase 2): needs GPU quota, billed by the hour.
-# gpu_enabled       = false
-# gpu_instance_type = "Standard_NV36ads_A10_v5"

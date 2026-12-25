@@ -66,6 +66,10 @@ variables {
   oidc_issuer_url     = "https://swedencentral.oic.prod-aks.azure.com/tenant/cluster/"
   tenant_id           = "11111111-1111-1111-1111-111111111111"
 
+  additional_federations = {
+    "db-prep-agentregistry" = { identity = "db-prep", namespace = "agentregistry", service_account = "db-prep" }
+  }
+
   workload_identities = {
     "gateway"        = { namespace = "agentgateway-system", service_account = "ai-gateway" }
     "gateway-public" = { namespace = "agentgateway-system", service_account = "public-gateway" }
@@ -127,6 +131,37 @@ run "workload_identities" {
       output.workload_identities["db-prep"].name == "id-agtevt-db-prep"
     )
     error_message = "workload_identities must expose the real name of each managed identity."
+  }
+}
+
+# A second service account on an identity: a separate credential, so that the
+# address and the name of the first one do not move.
+run "additional_federations" {
+  command = plan
+
+  assert {
+    condition = { for k, f in azurerm_federated_identity_credential.additional : k => "${f.name} ${f.subject}" } == {
+      "db-prep-agentregistry" = "fic-db-prep-agentregistry system:serviceaccount:agentregistry:db-prep"
+    }
+    error_message = "Each additional federation must trust exactly its own namespace and service account."
+  }
+  assert {
+    condition = alltrue([
+      for f in azurerm_federated_identity_credential.additional :
+      f.issuer == var.oidc_issuer_url && f.audience == tolist(["api://AzureADTokenExchange"])
+    ])
+    error_message = "Additional federations must trust the cluster issuer with the token exchange audience."
+  }
+  assert {
+    condition     = azurerm_federated_identity_credential.workload["db-prep"].name == "fic-db-prep"
+    error_message = "The existing db-prep federation must keep its name."
+  }
+  assert {
+    condition = output.federated_subjects["db-prep"] == toset([
+      "system:serviceaccount:kagent:db-prep",
+      "system:serviceaccount:agentregistry:db-prep",
+    ])
+    error_message = "federated_subjects must list both subjects of db-prep."
   }
 }
 

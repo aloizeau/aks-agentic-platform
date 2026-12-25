@@ -84,11 +84,6 @@ run "defaults" {
     error_message = "No budget when budget is null."
   }
   assert {
-    condition     = output.gpu_enabled == false && output.gpu_instance_type == "Standard_NV36ads_A10_v5"
-    error_message = "The GPU is off by default."
-  }
-
-  assert {
     condition = output.models == {
       gpt-high   = { deployment = "gpt-high", model_name = "gpt-6-sol", sku_name = "GlobalStandard" }
       gpt-medium = { deployment = "gpt-medium", model_name = "gpt-6.1-terra", sku_name = "DataZoneStandard" }
@@ -157,6 +152,37 @@ run "workload_identities" {
   assert {
     condition     = toset(keys(output.workload_identities)) == toset(keys(local.workload_identities)) && output.workload_identities["db-prep"].name == "id-agtevt-db-prep"
     error_message = "Every workload identity must be in the output."
+  }
+}
+
+# The database preparation runs once per database, each in its own namespace.
+run "db_prep_is_federated_to_both_namespaces" {
+  command = plan
+
+  assert {
+    condition = module.identity.federated_subjects["db-prep"] == toset([
+      "system:serviceaccount:kagent:db-prep",
+      "system:serviceaccount:agentregistry:db-prep",
+    ])
+    error_message = "db-prep must be federated to kagent/db-prep and agentregistry/db-prep, nothing else."
+  }
+  assert {
+    condition     = alltrue([for k, s in module.identity.federated_subjects : length(s) == 1 if k != "db-prep"])
+    error_message = "Only db-prep is trusted from two namespaces."
+  }
+}
+
+# The GPU belongs to terraform/platform, which switches it on and off. Read from
+# the sources: a test cannot name an output that does not exist.
+run "phase1_declares_no_gpu_variable" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for f in fileset(path.root, "*.tf") :
+      length(regexall("(?m)^\\s*(variable|output)\\s+\"gpu_", file("${path.root}/${f}"))) == 0
+    ])
+    error_message = "Phase 1 must declare no GPU variable nor output."
   }
 }
 
