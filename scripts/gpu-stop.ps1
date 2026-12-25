@@ -34,6 +34,8 @@ $account = Confirm-Subscription -SubscriptionId $SubscriptionId
 Write-Information "Abonnement courant : $($account.Name)" -InformationAction Continue
 $target = Get-PlatformTarget -Prefix $Prefix
 $azureNames = "--resource-group $($target.ResourceGroup) --cluster-name $($target.Cluster)"
+$listPools = "az aks nodepool list $azureNames --query `"[].{name:name, labels:nodeLabels}`""
+$getCredentials = "az aks get-credentials --resource-group $($target.ResourceGroup) --name $($target.Cluster) --admin"
 
 # What can still be billed, in the order KAITO removes it: the Workspace, its
 # NodeClaim, then the node pool. Read in that order, nothing slips between two
@@ -61,7 +63,7 @@ function Assert-NoKaitoObject([object]$Remainder) {
     )
     if ($commands) {
         $names = @($Remainder.Workspaces | ForEach-Object { "Workspace $($_['name'])" }) + @($Remainder.Claims | ForEach-Object { "NodeClaim $_" })
-        throw "GPU encore facturé, ou sur le point de l'être : il reste dans le cluster $($names -join ', '), pour qui KAITO garde ou recrée un nœud. Aucun pool n'a été supprimé directement. Lancez :`n  $($commands -join "`n  ")`npuis relancez gpu-stop.ps1. (Identifiants de kubectl : az aks get-credentials --resource-group $($target.ResourceGroup) --name $($target.Cluster) --admin)"
+        throw "GPU encore facturé, ou sur le point de l'être : il reste dans le cluster $($names -join ', '), pour qui KAITO garde ou recrée un nœud. Aucun pool n'a été supprimé directement. Lancez :`n  $($commands -join "`n  ")`npuis relancez gpu-stop.ps1. (Identifiants de kubectl : $getCredentials)"
     }
 }
 
@@ -82,7 +84,22 @@ function Wait-GpuRemoval {
         }
     }
     if ($failure) {
-        throw "Impossible de vérifier que le nœud GPU a disparu : il est peut-être encore facturé. Relancez gpu-stop.ps1.`n$failure"
+        # What cannot be read may never be: name the way out by hand. The pool goes
+        # last, or KAITO creates it again for its Workspace.
+        throw @"
+Impossible de vérifier que le nœud GPU a disparu : il est peut-être encore facturé. Relancez gpu-stop.ps1.
+$failure
+Si l'échec se répète, supprimez-le à la main, dans cet ordre (identifiants de kubectl : $getCredentials) :
+  1. kubectl get workspaces.kaito.sh --all-namespaces
+     et, s'il en reste un : kubectl delete workspaces.kaito.sh <nom> -n <namespace>
+  2. kubectl get nodeclaims.karpenter.sh
+     KAITO doit les supprimer après le Workspace : laissez-lui quelques minutes.
+  3. Seulement quand il ne reste plus aucun Workspace, sinon KAITO recrée le pool :
+     $listPools
+     puis, pour chaque pool dont les labels contiennent kaito.sh/workspace :
+     az aks nodepool delete $azureNames --name <pool>
+  4. Relancez la liste des pools : tant qu'un pool GPU y figure, il est facturé.
+"@
     }
     $remainder
 }
@@ -99,7 +116,12 @@ try {
     $changes = @(Get-PlanChange -PlanFile $planFile -Prefix $Prefix -Platform)
     $created = @($changes | Where-Object { $_.Actions -contains 'create' } | ForEach-Object { $_.Address })
     if ($created) {
-        throw "Refus : éteindre le GPU ne crée rien, alors que le plan crée ou remplace :`n  $($created -join "`n  ")`nL'état de la plateforme semble vide ou incomplet. gpu.auto.tfvars retrouve son contenu précédent, et rien ne prouve que le GPU est éteint. Cherchez un pool dont les labels contiennent kaito.sh/workspace, encore facturé s'il existe :`n  az aks nodepool list $azureNames --query `"[].{nom:name,labels:nodeLabels}`"`nRemettez la plateforme en état avec deploy-platform.ps1 (gpu_enabled à false si le modèle local n'est plus dans l'état), puis relancez gpu-stop.ps1."
+        throw "Refus : éteindre le GPU ne crée rien, alors que le plan crée ou remplace :`n  $($created -join "`n  ")`ngpu.auto.tfvars retrouve son contenu précédent. Un GPU allumé reste allumé, et facturé.`nAppliquez d'abord ces créations avec deploy-platform.ps1, puis relancez gpu-stop.ps1.`nSi l'état est vide alors que la plateforme existe, écrivez vous-même gpu_enabled = false dans terraform/platform/gpu.auto.tfvars, et cherchez un pool dont les labels contiennent kaito.sh/workspace, encore facturé s'il existe :`n  $listPools"
+    }
+    # Only kaito_model = null removes it. deploy-platform.ps1, which the next guard
+    # names, would refuse that value while the GPU is on.
+    if ($changes | Where-Object { $_.Address -eq 'kubernetes_namespace_v1.local_model[0]' -and $_.Actions -contains 'delete' }) {
+        throw "Refus : kaito_model vaut null, et le plan détruit le namespace du modèle local, où KAITO doit encore travailler pour supprimer son nœud. Un GPU allumé reste allumé, et facturé. Remettez kaito_model à sa valeur précédente dans terraform/platform/terraform.tfvars (sans cette ligne, c'est Phi-4-mini), et retirez local_model s'il y est. Relancez gpu-stop.ps1, puis remettez kaito_model = null et lancez deploy-platform.ps1 -AllowDestroy."
     }
     Assert-PlanDestroyAllowed -Changes $changes -Only 'helm_release.local_model[0]'
     # Another variable file could win over the one written here. The Workspace would

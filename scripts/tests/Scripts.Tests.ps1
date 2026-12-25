@@ -894,23 +894,37 @@ Describe 'Scripts' {
             $fake.calls -match ' apply ' | Should -HaveCount 1
         }
 
-        It 'deploy-platform.ps1 refuses a plan that <case> the local model, naming gpu-start.ps1' -ForEach @(
-            @{ case = 'creates'; actions = @('create') }, @{ case = 'replaces'; actions = @('delete', 'create') }
-        ) {
-            $release = ConvertTo-Change 'helm_release' $actions $null @{ name = 'local-model' }
+        # An interrupted gpu-start.ps1 can leave a node that the state does not know.
+        It 'deploy-platform.ps1 refuses a plan that creates the local model, and says to look for a node already billed' {
+            $release = ConvertTo-Change 'helm_release' @('create') $null @{ name = 'local-model' }
             $release.address = 'helm_release.local_model[0]'
             $fake.plan = ConvertTo-Plan @($release) @{ gpu_enabled = $true }
             { & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -AllowDestroy -Confirm:$false } |
-                Should -Throw '*GPU*gpu.auto.tfvars*false*gpu-start.ps1*'
+                Should -Throw '*GPU*gpu.auto.tfvars*false*déjà facturé*gpu-stop.ps1*az aks nodepool list --resource-group rg-agtevt --cluster-name aks-agtevt*gpu-start.ps1*'
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+        }
+
+        It 'deploy-platform.ps1 refuses, with the GPU on, a plan that <case> the local model, even with -AllowDestroy' -ForEach @(
+            @{ case = 'renames'; actions = @('update'); name = 'other-model' }
+            @{ case = 'updates'; actions = @('update'); name = 'phi-4-mini' }
+            @{ case = 'replaces'; actions = @('delete', 'create'); name = 'phi-4-mini' }
+            @{ case = 'replaces, new one first,'; actions = @('create', 'delete'); name = 'phi-4-mini' }
+        ) {
+            $release = ConvertTo-Change 'helm_release' $actions @{ values = @("workspace: {name: phi-4-mini}") } @{ values = @("workspace: {name: $name}") }
+            $release.address = 'helm_release.local_model[0]'
+            $fake.plan = ConvertTo-Plan @($release) @{ gpu_enabled = $true }
+            { & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -AllowDestroy -Confirm:$false } |
+                Should -Throw '*second nœud*facturé*gpu-stop.ps1*deploy-platform.ps1*gpu-start.ps1*'
             $fake.calls -match ' apply ' | Should -BeNullOrEmpty
         }
 
         It 'deploy-platform.ps1 proceeds with the GPU already on, <case>, and recalls that it is billed' -ForEach @(
-            @{ case = 'with a change'; changed = $true }, @{ case = 'without any change'; changed = $false }
+            @{ case = 'with a change elsewhere'; changed = $true }, @{ case = 'without any change'; changed = $false }
         ) {
-            $release = ConvertTo-Change 'helm_release' @('update') @{ name = 'local-model' } @{ name = 'local-model' }
-            $release.address = 'helm_release.local_model[0]'
-            $fake.plan = ConvertTo-Plan @(if ($changed) { $release }) @{ gpu_enabled = $true }
+            $unchanged = ConvertTo-Change 'helm_release' @('no-op') @{ name = 'local-model' } @{ name = 'local-model' }
+            $unchanged.address = 'helm_release.local_model[0]'
+            $gateway = ConvertTo-Change 'helm_release' @('update') @{ name = 'gateway' } @{ name = 'gateway' }
+            $fake.plan = ConvertTo-Plan @($unchanged; if ($changed) { $gateway }) @{ gpu_enabled = $true }
             & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
             $fake.calls -match ' apply ' | Should -HaveCount ([int]$changed)
             $fake.messages[-1] | Should -Match 'GPU.*facturé(.|\n)*gpu-stop\.ps1'
@@ -1551,17 +1565,30 @@ Describe 'Scripts' {
                 Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
             }
 
-            It 'refuses a plan that <case>: the state no longer describes the platform' -ForEach @(
+            It 'refuses a plan that <case>, and gives both ways out' -ForEach @(
                 @{ case = 'creates a resource'; actions = @('create') }, @{ case = 'replaces a resource'; actions = @('delete', 'create') }
             ) {
                 $change = ConvertTo-Change 'helm_release' $actions @{ name = 'gateway' } @{ name = 'gateway' }
                 $change.address = 'helm_release.gateway'
                 $fake.plan = ConvertTo-Plan @($change)
+                # The state may be fine: a component that was just turned on is enough.
                 { & $gpuStop -SubscriptionId $subscription -Confirm:$false } |
-                    Should -Throw '*helm_release.gateway*incomplet*az aks nodepool list --resource-group rg-agtevt --cluster-name aks-agtevt*'
+                    Should -Throw '*helm_release.gateway*deploy-platform.ps1*puis relancez gpu-stop.ps1*Si l''état est vide*gpu_enabled = false*az aks nodepool list --resource-group rg-agtevt --cluster-name aks-agtevt*'
+                "$($Error[0])" | Should -Not -Match 'semble vide'
                 $fake.calls -match ' apply |nodepool delete' | Should -BeNullOrEmpty
                 Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
                 $fake.messages -match 'GPU éteint' | Should -BeNullOrEmpty
+            }
+
+            # kaito_model = null: deploy-platform.ps1 would fail with the GPU on.
+            It 'says to put kaito_model back when the plan destroys the namespace of the local model' {
+                $namespace = ConvertTo-Change 'kubernetes_namespace_v1' @('delete') @{ id = 'local-model' } $null
+                $namespace.address = 'kubernetes_namespace_v1.local_model[0]'
+                $fake.plan = ConvertTo-GpuPlan $false @($namespace)
+                { & $gpuStop -SubscriptionId $subscription -Confirm:$false } |
+                    Should -Throw '*Remettez kaito_model à sa valeur précédente*Relancez gpu-stop.ps1*remettez kaito_model = null*deploy-platform.ps1 -AllowDestroy*'
+                $fake.calls -match ' apply |nodepool delete' | Should -BeNullOrEmpty
+                Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
             }
 
             It 'fails at once, deleting no pool, when a Workspace survives <pools>' -ForEach @(@{ pools = 'with its pool'; readings = 1000 }, @{ pools = 'before its pool exists'; readings = 0 }) {
@@ -1616,6 +1643,11 @@ Describe 'Scripts' {
                     }
                 }
                 { & $gpuStop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*peut-être encore facturé*'
+                # Running it again may never help: the way out by hand, in the order that
+                # keeps KAITO from creating the pool again, with the real names.
+                "$($Error[0])" | Should -BeLike (@('', 'kubectl delete workspaces.kaito.sh <nom> -n <namespace>', 'kubectl get nodeclaims.karpenter.sh',
+                        'plus aucun Workspace', 'az aks nodepool list --resource-group rg-agtevt --cluster-name aks-agtevt',
+                        'az aks nodepool delete --resource-group rg-agtevt --cluster-name aks-agtevt --name <pool>', '') -join '*').Replace('[', '`[')
                 $fake.messages -match 'GPU éteint' | Should -BeNullOrEmpty
                 $fake.calls -match 'nodepool delete' | Should -BeNullOrEmpty
             }
@@ -1853,7 +1885,8 @@ Describe 'Scripts' {
         It 'asks each registry once, without authentication, and accepts 401' {
             & $preflight -SubscriptionId $subscription
             foreach ($url in 'https://quay.io/v2/', 'https://ghcr.io/v2/', 'https://registry.librechat.ai/v2/',
-                'https://cr.agentgateway.dev/v2/', 'https://registry-1.docker.io/v2/', 'https://mcr.microsoft.com/v2/') {
+                'https://cr.agentgateway.dev/v2/', 'https://registry-1.docker.io/v2/', 'https://mcr.microsoft.com/v2/',
+                'https://registry.k8s.io/v2/') {
                 Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { "$Uri" -eq $url -and $TimeoutSec -le 10 -and -not $Headers }
             }
             $fake.messages -join "`n" | Should -Not -Match 'Avertissement\s+Registre'
@@ -1866,7 +1899,7 @@ Describe 'Scripts' {
             & $preflight -SubscriptionId $subscription
             $LASTEXITCODE | Should -Be 0
             $text = $fake.messages -join "`n"
-            foreach ($registry in 'quay.io', 'cr.agentgateway.dev', 'registry-1.docker.io', 'mcr.microsoft.com') {
+            foreach ($registry in 'quay.io', 'cr.agentgateway.dev', 'registry-1.docker.io', 'mcr.microsoft.com', 'registry.k8s.io') {
                 $text | Should -Match "Avertissement\s+Registre $([regex]::Escape($registry))"
             }
             $text | Should -Match 'depuis ce poste'

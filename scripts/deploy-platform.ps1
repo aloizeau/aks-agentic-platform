@@ -7,9 +7,9 @@ Plans the cluster platform (terraform/platform), shows it, and applies it after 
 .DESCRIPTION
 Run after deploy.ps1, on a started cluster. -WhatIf stops after the plan. A plan
 that destroys or replaces something is refused without -AllowDestroy, and a plan
-that touches an Azure resource, or that would turn the GPU on, is always refused:
-only gpu-start.ps1 creates the GPU node. Safe to run again after a
-failure.
+that touches an Azure resource, or that creates, changes or replaces the release
+of the local model, is always refused: only gpu-start.ps1 creates the GPU node.
+Safe to run again after a failure.
 
 .EXAMPLE
 ./scripts/deploy-platform.ps1 -SubscriptionId <id> -WhatIf
@@ -42,8 +42,13 @@ try {
 
     $changes = @(Get-PlanChange -PlanFile $planFile -Prefix $Prefix -Platform)
     $localModel = $changes | Where-Object { $_.Address -eq 'helm_release.local_model[0]' }
+    # KAITO takes a new name for a second model, on a second node, and accepts no
+    # other change of a Workspace that exists.
+    if ($localModel -and ($localModel.Actions -contains 'update' -or ($localModel.Actions -contains 'create' -and $localModel.Actions -contains 'delete'))) {
+        throw "Refus : le GPU est allumé, et ce plan change le modèle local. KAITO pourrait créer un second nœud, facturé lui aussi, sans les contrôles de gpu-start.ps1. Dans l'ordre : éteignez le GPU avec gpu-stop.ps1, relancez deploy-platform.ps1, puis rallumez-le avec gpu-start.ps1.`nSi gpu-stop.ps1 refuse parce que d'autres ressources restent à créer : écrivez gpu_enabled = false dans terraform/platform/gpu.auto.tfvars, lancez deploy-platform.ps1 -AllowDestroy, qui retire le modèle local, puis gpu-stop.ps1, qui vérifie que son nœud a disparu."
+    }
     if ($localModel -and $localModel.Actions -contains 'create') {
-        throw "Refus : ce plan crée le nœud GPU, facturé à l'heure, sans les contrôles de gpu-start.ps1. Remettez gpu_enabled à false dans terraform/platform (supprimez gpu.auto.tfvars, ou écrivez-y gpu_enabled = false), relancez ce script, puis allumez le GPU avec gpu-start.ps1."
+        throw "Refus : ce plan crée le nœud GPU, facturé à l'heure, sans les contrôles de gpu-start.ps1. Remettez d'abord gpu_enabled à false dans terraform/platform (supprimez gpu.auto.tfvars, ou écrivez-y gpu_enabled = false).`nUn gpu-start.ps1 interrompu a pu laisser un nœud GPU que l'état Terraform ne connaît pas, déjà facturé : lancez gpu-stop.ps1, qui le cherche, ou cherchez vous-même un pool dont les labels contiennent kaito.sh/workspace :`n  az aks nodepool list --resource-group $($target.ResourceGroup) --cluster-name $($target.Cluster) --query `"[].{name:name, labels:nodeLabels}`"`nRelancez ensuite ce script, puis allumez le GPU avec gpu-start.ps1."
     }
     Assert-PlanDestroyAllowed -Changes $changes -AllowDestroy:$AllowDestroy
 

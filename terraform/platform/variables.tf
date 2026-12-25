@@ -45,7 +45,7 @@ variable "model_label_format" {
 }
 
 variable "kaito_model" {
-  description = "Local model served by KAITO on the GPU node: name callers use, KAITO preset, model name its server expects, and longest context in tokens (null: KAITO measures it when the model starts). It stays published while gpu_enabled is false, and the gateway then answers that it is stopped. null: no such model."
+  description = "Local model served by KAITO on the GPU node: name callers use, KAITO preset, model name its server expects, and longest context in tokens (null: KAITO measures it when the model starts). It stays published while gpu_enabled is false, and the gateway then answers that it is stopped. null: no such model. KAITO does not change the preset or the VM size of a model that runs, and a new name asks for a second paid node: run gpu-stop.ps1 before any change, null included."
   type = object({
     name          = string
     preset        = string
@@ -90,7 +90,7 @@ variable "gpu_enabled" {
 
   validation {
     condition     = !var.gpu_enabled || var.kaito_model != null
-    error_message = "gpu_enabled needs a kaito_model: without it the GPU node would serve nothing."
+    error_message = "gpu_enabled needs a kaito_model. If the GPU is on, its node is still billed: put kaito_model back (and remove local_model), run gpu-stop.ps1, then set kaito_model = null again."
   }
 }
 

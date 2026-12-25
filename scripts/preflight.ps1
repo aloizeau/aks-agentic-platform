@@ -183,7 +183,7 @@ Invoke-Check 'Modèles Foundry' {
 # are downloaded, but the cluster pulls the images itself: for those, the probe
 # only detects a registry that is down or blocked on this network.
 # registry-1.docker.io is the API host of docker.io.
-foreach ($registry in 'quay.io', 'ghcr.io', 'registry.librechat.ai', 'cr.agentgateway.dev', 'registry-1.docker.io', 'mcr.microsoft.com') {
+foreach ($registry in 'quay.io', 'ghcr.io', 'registry.librechat.ai', 'cr.agentgateway.dev', 'registry-1.docker.io', 'mcr.microsoft.com', 'registry.k8s.io') {
     $status = 0
     try { $status = [int](Invoke-WebRequest -Uri "https://$registry/v2/" -TimeoutSec 5 -SkipHttpErrorCheck).StatusCode }
     catch { Write-Verbose "$registry : $_" }

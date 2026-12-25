@@ -3869,6 +3869,24 @@ run "gpu_needs_a_kaito_model" {
   expect_failures = [var.gpu_enabled]
 }
 
+# The message is the only way out of a loop: with the GPU on, deploy-platform.ps1
+# fails here and gpu-stop.ps1 refuses to destroy the namespace. A test cannot read
+# the message of a validation: read it in the file.
+run "gpu_without_a_kaito_model_names_the_way_out" {
+  command = plan
+
+  assert {
+    condition = (
+      var.gpu_enabled == false &&
+      can(regex(
+        "error_message = \"[^\n]*kaito_model back[^\n]*gpu-stop\\.ps1[^\n]*kaito_model = null[^\n]*\"",
+        split("\nvariable ", split("variable \"gpu_enabled\" {", file("variables.tf"))[1])[0],
+      ))
+    )
+    error_message = "The validation of gpu_enabled must say, in order: put kaito_model back, run gpu-stop.ps1, then set it to null."
+  }
+}
+
 run "gpu_instance_type_is_a_gpu_size" {
   command = plan
 
