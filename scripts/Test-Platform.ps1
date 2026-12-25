@@ -328,11 +328,14 @@ try {
         }
     }
     if ($outputs['registry_host']) {
-        # The registry has no authentication of its own. Without a body, nothing is
-        # written even if the request got through.
-        Write-Check "POST https://$($outputs['registry_host'])/v0/apply sans session est refusé" {
+        # The registry has no authentication of its own: its public route takes only
+        # GET and HEAD. The gateway answers 404 to a method no route matches; anything
+        # else means that the request got past it. Without a body, nothing would be
+        # written even then.
+        Write-Check "POST https://$($outputs['registry_host'])/v0/apply est refusé par la passerelle (404)" {
             $status = (Send-PublicRequest "https://$($outputs['registry_host'])/v0/apply" 'Post').Status
-            if ($status -ge 200 -and $status -le 299) { "réponse $status, l'écriture dans le registre est ouverte à tous" }
+            if ($status -ge 200 -and $status -le 299) { return "réponse $status, l'écriture dans le registre est ouverte à tous" }
+            if ($status -ne 404) { "réponse $status : la route publique ne se limite pas à la lecture" }
         }
     }
 } finally {

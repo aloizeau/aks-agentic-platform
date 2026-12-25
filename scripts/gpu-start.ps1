@@ -51,7 +51,8 @@ if ($refused) {
 $billed = "Le nœud GPU $size est facturé à l'heure tant qu'il existe, même sans appel. Pour l'éteindre : ./scripts/gpu-stop.ps1 -SubscriptionId <SubscriptionId>"
 
 function Format-Condition([object]$Condition) {
-    "$($Condition['type']) = $($Condition['status']) $($Condition['reason']) $($Condition['message'])".Trim()
+    # The messages of Azure quote the identifiers of its resources.
+    (Protect-Text "$($Condition['type']) = $($Condition['status']) $($Condition['reason']) $($Condition['message'])").Trim()
 }
 
 # Reads what is missing before the model answers: nothing when it is ready.
@@ -114,6 +115,9 @@ try {
     # Before the node exists: a failure here costs nothing.
     $null = Invoke-Az aks get-credentials --resource-group $target.ResourceGroup --name $target.Cluster --admin --file $kubeconfig --overwrite-existing
 
+    # Before the apply: an interruption there leaves the node, and nothing after it
+    # is displayed.
+    Write-Information $billed -InformationAction Continue
     $restore = $false
     if ($changes) {
         try {
@@ -130,7 +134,6 @@ try {
         Write-Information 'Rien à changer : le GPU est déjà demandé.' -InformationAction Continue
     }
 
-    Write-Information $billed -InformationAction Continue
     Write-Information "Attente du modèle, 45 minutes au plus (création du nœud, puis chargement). D'ici là, $model répond un 503 brut, par exemple « dns resolution failed »." -InformationAction Continue
     $shown = ''
     for ($attempt = 1; $attempt -le 90; $attempt++) {

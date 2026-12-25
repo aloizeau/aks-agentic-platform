@@ -53,6 +53,25 @@
         Remove-Item -Path (Join-Path $terraformDir 'platform'), (Join-Path $terraformDir 'backend.hcl') -Recurse -Force -ErrorAction Ignore
     }
 
+    # Runs a script with the same fakes, but where nobody can answer a question: a
+    # new runspace has a host that refuses to prompt. Nothing here is mocked by
+    # Pester, whose mocks stay in their own runspace.
+    function Invoke-Unattended([string]$Path) {
+        $shell = [powershell]::Create()
+        try {
+            $null = $shell.AddScript({
+                    param($Fake, $Path, $SubscriptionId)
+                    Set-Variable -Name fake -Scope Global -Value $Fake
+                    function global:Write-ExitCode([int]$Code) { Set-Variable -Name LASTEXITCODE -Scope Global -Value $Code }
+                    function global:Start-Sleep { }
+                    foreach ($tool in 'az', 'terraform', 'kubectl') { Set-Item -Path "function:global:$tool" -Value ([scriptblock]::Create("$($Fake[$tool])")) }
+                    & $Path -SubscriptionId $SubscriptionId
+                }.ToString()).AddArgument($fake).AddArgument($Path).AddArgument($subscription)
+            $null = $shell.Invoke()
+            "$($shell.Streams.Error)"
+        } catch { "$_" } finally { $shell.Dispose() }
+    }
+
     # -WhatIf writes its question to the host only: a transcript catches it.
     function Get-Question([scriptblock]$Body) {
         $file = Join-Path $TestDrive "transcript-$([guid]::NewGuid()).txt"
@@ -116,7 +135,11 @@ Describe 'Scripts' {
         $fake.grafanaAnswer = @{ status = 302; location = 'https://login.microsoftonline.com/x/oauth2/v2.0/authorize?state=y' }
         $fake.registryAnswer = @{ status = 302; location = 'https://login.microsoftonline.com/x/oauth2/v2.0/authorize?state=y' }
         $fake.applyStatus = 404
+        # What is left in the cluster: Workspaces, and for how many readings a NodeClaim.
+        $fake.workspaces = @()
+        $fake.claimReadings = 0
         $fake.workspaceStatus = 'True'
+        $fake.workspaceMessage = 'fake message'
         $fake.workspaceMissing = $false
         $fake.deploymentStatus = 'True'
         $fake.readyReplicas = 1
@@ -144,7 +167,7 @@ Describe 'Scripts' {
         }
         $fake.mcpError = $null
 
-        Mock -ModuleName Common az {
+        $fake.az = {
             $line = "az $args"
             $fake.calls.Add($line)
             if ($line -match $fake.failOn) { Write-ExitCode 1; return $fake.failText }
@@ -199,7 +222,8 @@ Describe 'Scripts' {
                 '^az storage account show' { return '{"id":"/fake/storage"}' }
             }
         }
-        Mock -ModuleName Common terraform {
+        Mock -ModuleName Common az $fake.az
+        $fake.terraform = {
             $line = "terraform $args"
             $fake.calls.Add($line)
             if ($line -match '-out=(\S+)') {
@@ -225,15 +249,21 @@ Describe 'Scripts' {
                 ' state list' { return $fake.stateList }
             }
         }
-        Mock -ModuleName Common kubectl {
+        Mock -ModuleName Common terraform $fake.terraform
+        $fake.kubectl = {
             $line = "kubectl $args"
             $fake.calls.Add($line)
             if ($line -match $fake.failOn) { Write-ExitCode 1; return $fake.failText }
+            if ($line -match ' get workspaces\.kaito\.sh ') { return (@{ items = @($fake.workspaces) } | ConvertTo-Json -Depth 5) }
+            if ($line -match ' get nodeclaims\.karpenter\.sh ') {
+                $claims = @(if ($fake.claimReadings -gt 0) { $fake.claimReadings--; @{ metadata = @{ name = 'wsclaim12345' } } })
+                return (@{ items = $claims } | ConvertTo-Json -Depth 5)
+            }
             if ($line -match ' get workspace/') {
                 if ($fake.workspaceMissing) { return '{"metadata":{}}' }
                 return (@{ status = @{ conditions = @(
                                 @{ type = 'ResourceReady'; status = 'True'; reason = 'ok'; message = '' }
-                                @{ type = 'WorkspaceSucceeded'; status = $fake.workspaceStatus; reason = 'fakeReason'; message = 'fake message' }) } } | ConvertTo-Json -Depth 5)
+                                @{ type = 'WorkspaceSucceeded'; status = $fake.workspaceStatus; reason = 'fakeReason'; message = $fake.workspaceMessage }) } } | ConvertTo-Json -Depth 5)
             }
             if ($line -match ' get deployment/') {
                 # A Deployment without a ready pod has no readyReplicas at all.
@@ -242,6 +272,7 @@ Describe 'Scripts' {
                 return (@{ status = $status } | ConvertTo-Json -Depth 5)
             }
         }
+        Mock -ModuleName Common kubectl $fake.kubectl
         Mock -ModuleName Common Write-Information { $fake.messages.Add("$MessageData") }
         Mock Write-Information { $fake.messages.Add("$MessageData") }
         Mock Start-Sleep { }
@@ -841,6 +872,71 @@ Describe 'Scripts' {
             $fake.messages -match 'rustfs' | Should -BeNullOrEmpty
         }
 
+        It 'destroy-platform.ps1 refuses before any plan, naming gpu-stop.ps1, when <case>' -ForEach @(
+            @{ case = 'the flag is on'; flag = $true; pool = $false; failOn = 'nothing' }
+            @{ case = 'a GPU pool exists'; flag = $false; pool = $true; failOn = 'nothing' }
+            @{ case = 'the pools cannot be read'; flag = $false; pool = $false; failOn = 'nodepool list' }
+        ) {
+            if ($flag) { [IO.File]::WriteAllText((Join-Path $platformDir 'gpu.auto.tfvars'), "gpu_enabled = true`n") }
+            if ($pool) { $fake.poolReadings = 1000 }
+            $fake.failOn = $failOn
+            $fake.typed = 'aks-agtevt'
+            { & (Join-Path $scripts 'destroy-platform.ps1') -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*GPU*facturé*gpu-stop.ps1*'
+            $fake.calls -match ' plan | apply ' | Should -BeNullOrEmpty
+        }
+
+        It 'destroy-platform.ps1 proceeds when Azure says the cluster is gone, whatever the flag' {
+            [IO.File]::WriteAllText((Join-Path $platformDir 'gpu.auto.tfvars'), "gpu_enabled = true`n")
+            $fake.failOn = 'nodepool list'
+            $fake.failText = "(ResourceNotFound) The Resource 'Microsoft.ContainerService/managedClusters/aks-agtevt' under resource group 'rg-agtevt' was not found."
+            $fake.typed = 'aks-agtevt'
+            & (Join-Path $scripts 'destroy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match ' apply ' | Should -HaveCount 1
+        }
+
+        It 'deploy-platform.ps1 refuses a plan that <case> the local model, naming gpu-start.ps1' -ForEach @(
+            @{ case = 'creates'; actions = @('create') }, @{ case = 'replaces'; actions = @('delete', 'create') }
+        ) {
+            $release = ConvertTo-Change 'helm_release' $actions $null @{ name = 'local-model' }
+            $release.address = 'helm_release.local_model[0]'
+            $fake.plan = ConvertTo-Plan @($release) @{ gpu_enabled = $true }
+            { & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -AllowDestroy -Confirm:$false } |
+                Should -Throw '*GPU*gpu.auto.tfvars*false*gpu-start.ps1*'
+            $fake.calls -match ' apply ' | Should -BeNullOrEmpty
+        }
+
+        It 'deploy-platform.ps1 proceeds with the GPU already on, <case>, and recalls that it is billed' -ForEach @(
+            @{ case = 'with a change'; changed = $true }, @{ case = 'without any change'; changed = $false }
+        ) {
+            $release = ConvertTo-Change 'helm_release' @('update') @{ name = 'local-model' } @{ name = 'local-model' }
+            $release.address = 'helm_release.local_model[0]'
+            $fake.plan = ConvertTo-Plan @(if ($changed) { $release }) @{ gpu_enabled = $true }
+            & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match ' apply ' | Should -HaveCount ([int]$changed)
+            $fake.messages[-1] | Should -Match 'GPU.*facturé(.|\n)*gpu-stop\.ps1'
+        }
+
+        It 'deploy-platform.ps1 says to run gpu-stop.ps1 after destroying the local model, whose node may stay' {
+            $release = ConvertTo-Change 'helm_release' @('delete') @{ name = 'local-model' } $null
+            $release.address = 'helm_release.local_model[0]'
+            $fake.plan = ConvertTo-Plan @($release) @{ gpu_enabled = $false }
+            & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -AllowDestroy -Confirm:$false
+            $fake.messages[-1] | Should -Match 'GPU.*facturé(.|\n)*gpu-stop\.ps1'
+        }
+
+        It 'deploy-platform.ps1 recalls the GPU node after a failed apply too' {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('update') @{ name = 'gateway' } @{ name = 'gateway' }) @{ gpu_enabled = $true }
+            $fake.failOn = ' apply '
+            { & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -Confirm:$false } | Should -Throw
+            $fake.messages -match 'GPU.*facturé(.|\n)*gpu-stop\.ps1' | Should -HaveCount 1
+        }
+
+        It 'deploy-platform.ps1 says nothing about the GPU when it is off' {
+            $fake.plan = ConvertTo-Plan @(ConvertTo-Change 'helm_release' @('update') @{ name = 'gateway' } @{ name = 'gateway' }) @{ gpu_enabled = $false }
+            & (Join-Path $scripts 'deploy-platform.ps1') -SubscriptionId $subscription -Confirm:$false
+            $fake.messages -match 'GPU' | Should -BeNullOrEmpty
+        }
+
         It 'destroy-platform.ps1 destroys nothing when the typed name differs' {
             $fake.typed = 'aks-agtev'
             { & (Join-Path $scripts 'destroy-platform.ps1') -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*rien n''a été détruit*'
@@ -1191,14 +1287,16 @@ Describe 'Scripts' {
         }
 
         It 'posts to the public registry without credentials: <line> when it answers <status>' -ForEach @(
-            @{ status = 404; line = 'OUI' }, @{ status = 401; line = 'OUI' }, @{ status = 302; line = 'OUI' }
-            @{ status = 200; line = 'NON' }, @{ status = 202; line = 'NON' }
+            # 404 is the gateway, which has no route for POST. 302 or 401 is
+            # oauth2-proxy: the request got past the gateway.
+            @{ status = 404; line = 'OUI' }
+            @{ status = 302; line = 'NON' }, @{ status = 401; line = 'NON' }, @{ status = 200; line = 'NON' }, @{ status = 202; line = 'NON' }
         ) {
             $fake.outputs = @{ registry_host = 'registry.example.org' }
             $fake.applyStatus = $status
             & $testPlatform -SubscriptionId $subscription
             $LASTEXITCODE | Should -Be ([int]($line -eq 'NON'))
-            $fake.messages -match "^$line  POST https://registry\.example\.org/v0/apply" | Should -HaveCount 1
+            $fake.messages -match "^$line  POST https://registry\.example\.org/v0/apply .*$(if ($line -eq 'NON') { "réponse $status" })" | Should -HaveCount 1
             $post = @($fake.publicRequests | Where-Object Verb -EQ 'Post')
             $post | Should -HaveCount 1
             $post[0].Uri | Should -Be 'https://registry.example.org/v0/apply'
@@ -1268,6 +1366,17 @@ Describe 'Scripts' {
             $gpuFlag | Should -Not -Exist
         }
 
+        # -Confirm:$false and -WhatIf, used everywhere else, never reach the prompt.
+        It '<script> really asks: nothing is applied when nobody can answer' -ForEach @(@{ script = 'gpu-start.ps1' }, @{ script = 'gpu-stop.ps1' }) {
+            $content = "gpu_enabled = $(($script -eq 'gpu-stop.ps1').ToString().ToLowerInvariant()) # kept`n"
+            [IO.File]::WriteAllText($gpuFlag, $content)
+            $fake.plan = ConvertTo-GpuPlan ($script -eq 'gpu-start.ps1')
+            Invoke-Unattended (Join-Path $scripts $script) | Should -Match 'user interaction(.|\n)*nœud GPU'
+            $fake.calls -match ' plan ' | Should -HaveCount 1
+            $fake.calls -match ' apply |nodepool delete' | Should -BeNullOrEmpty
+            [IO.File]::ReadAllText($gpuFlag) | Should -BeExactly $content
+        }
+
         # The whole of vigilance point 6: every way out before a change.
         It '<script> gives the file back <before> when <case>' -ForEach @(
             foreach ($script in 'gpu-start.ps1', 'gpu-stop.ps1') {
@@ -1326,6 +1435,20 @@ Describe 'Scripts' {
                 $text = $fake.messages -join "`n"
                 $text | Should -Match 'Modèle local prêt : Phi-4-mini-local-gpu'
                 $text | Should -Match 'facturé(.|\n)*gpu-stop\.ps1'
+            }
+
+            It 'says the node is billed before the apply, which may be interrupted' {
+                $fake.failOn = ' apply '
+                { & $gpuStart -SubscriptionId $subscription -Confirm:$false } | Should -Throw
+                $fake.messages -match 'Standard_NV36ads_A10_v5 est facturé(.|\n)*gpu-stop\.ps1' | Should -HaveCount 1
+            }
+
+            It 'keeps the identifiers of a condition out of the display' {
+                $fake.workspaceStatus = 'False'
+                $fake.workspaceMessage = "denied on /subscriptions/$subscription"
+                { & $gpuStart -SubscriptionId $subscription -Confirm:$false } | Should -Throw
+                $fake.messages -match 'denied on /subscriptions/<abonnement>' | Should -Not -BeNullOrEmpty
+                $fake.messages -join "`n" | Should -Not -Match $subscription
             }
 
             It 'names the VM size and the hourly billing in the question' {
@@ -1426,6 +1549,75 @@ Describe 'Scripts' {
                 { & $gpuStop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*helm_release.gateway*'
                 $fake.calls -match ' apply ' | Should -BeNullOrEmpty
                 Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
+            }
+
+            It 'refuses a plan that <case>: the state no longer describes the platform' -ForEach @(
+                @{ case = 'creates a resource'; actions = @('create') }, @{ case = 'replaces a resource'; actions = @('delete', 'create') }
+            ) {
+                $change = ConvertTo-Change 'helm_release' $actions @{ name = 'gateway' } @{ name = 'gateway' }
+                $change.address = 'helm_release.gateway'
+                $fake.plan = ConvertTo-Plan @($change)
+                { & $gpuStop -SubscriptionId $subscription -Confirm:$false } |
+                    Should -Throw '*helm_release.gateway*incomplet*az aks nodepool list --resource-group rg-agtevt --cluster-name aks-agtevt*'
+                $fake.calls -match ' apply |nodepool delete' | Should -BeNullOrEmpty
+                Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
+                $fake.messages -match 'GPU éteint' | Should -BeNullOrEmpty
+            }
+
+            It 'fails at once, deleting no pool, when a Workspace survives <pools>' -ForEach @(@{ pools = 'with its pool'; readings = 1000 }, @{ pools = 'before its pool exists'; readings = 0 }) {
+                $fake.workspaces = @(@{ metadata = @{ name = 'phi-4-mini'; namespace = 'local-model' } })
+                $fake.poolReadings = $readings
+                { & $gpuStop -SubscriptionId $subscription -Confirm:$false } |
+                    Should -Throw '*encore facturé*phi-4-mini*kubectl delete workspaces.kaito.sh phi-4-mini --namespace local-model*'
+                $fake.calls -match 'nodepool delete' | Should -BeNullOrEmpty
+                Should -Invoke Start-Sleep -Times 0 -Exactly
+                $fake.kubeconfig | Should -Not -Exist
+            }
+
+            It 'gives a Workspace that is being deleted time to go' {
+                $fake.workspaces = @(@{ metadata = @{ name = 'phi-4-mini'; namespace = 'local-model'; deletionTimestamp = '2026-01-01T00:00:00Z' } })
+                Mock Start-Sleep { $fake.workspaces = @() }
+                & $gpuStop -SubscriptionId $subscription -Confirm:$false
+                $fake.messages -match 'GPU éteint' | Should -Not -BeNullOrEmpty
+            }
+
+            It 'waits for the NodeClaim even without a pool' {
+                $fake.claimReadings = 3
+                & $gpuStop -SubscriptionId $subscription -Confirm:$false
+                $fake.claimReadings | Should -Be 0
+                Should -Invoke Start-Sleep -Times 3 -Exactly
+                $fake.messages -match 'GPU éteint' | Should -Not -BeNullOrEmpty
+            }
+
+            It 'never deletes a pool whose <case> remains' -ForEach @(
+                @{ case = 'NodeClaim'; claims = 1000; workspaces = @(); expected = '*encore facturé*wsclaim12345*' }
+                @{ case = 'Workspace'; claims = 0; expected = '*encore facturé*phi-4-mini*'
+                    workspaces = @(@{ metadata = @{ name = 'phi-4-mini'; namespace = 'local-model'; deletionTimestamp = '2026-01-01T00:00:00Z' } }) }
+            ) {
+                $fake.claimReadings = $claims
+                $fake.workspaces = $workspaces
+                $fake.poolReadings = 1000
+                { & $gpuStop -SubscriptionId $subscription -Confirm:$false } | Should -Throw $expected
+                $fake.calls -match 'nodepool delete' | Should -BeNullOrEmpty
+            }
+
+            It 'does not take an unreadable list of <kind> for an empty one: <answer>' -ForEach @(
+                foreach ($kind in 'workspaces', 'nodeclaims') {
+                    foreach ($answer in 'an error', 'nothing', 'something else') { @{ kind = $kind; answer = $answer } }
+                }
+            ) {
+                $fake.kind = $kind
+                $fake.answer = $answer
+                Mock -ModuleName Common kubectl {
+                    if ("$args" -notmatch $fake.kind) { return '{"items":[]}' }
+                    switch ($fake.answer) {
+                        'an error' { Write-ExitCode 1; return 'connection refused' }
+                        'something else' { return '{"kind":"Status"}' }
+                    }
+                }
+                { & $gpuStop -SubscriptionId $subscription -Confirm:$false } | Should -Throw '*peut-être encore facturé*'
+                $fake.messages -match 'GPU éteint' | Should -BeNullOrEmpty
+                $fake.calls -match 'nodepool delete' | Should -BeNullOrEmpty
             }
 
             It 'deletes the labelled pool itself, and only that one, when it does not go away' {
@@ -1537,6 +1729,19 @@ Describe 'Scripts' {
             Get-Content -Path $gpuFlag | Should -Be 'gpu_enabled = true'
         }
 
+        It 'still stops PostgreSQL when the cluster is already stopped with the GPU on (<case>), and warns' -ForEach @(
+            @{ case = 'flag'; flag = $true; pool = $false }, @{ case = 'pool'; flag = $false; pool = $true }
+        ) {
+            Initialize-FakePlatform
+            if ($flag) { [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n") }
+            if ($pool) { $fake.poolReadings = 1000 }
+            $fake.aksPower = 'Stopped'
+            & $stop -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match ' stop ' | Should -BeLike 'az postgres flexible-server stop *'
+            $fake.calls -match '^terraform |nodepool delete' | Should -BeNullOrEmpty
+            $fake.messages -match 'GPU.*facturé.*prochain démarrage(.|\n)*gpu-stop\.ps1' | Should -HaveCount 1
+        }
+
         It 'does not call Terraform without a GPU' {
             & $stop -SubscriptionId $subscription -Confirm:$false
             $fake.calls -match '^terraform ' | Should -BeNullOrEmpty
@@ -1577,14 +1782,38 @@ Describe 'Scripts' {
             $fake.calls[-1] | Should -BeLike 'kubectl --context aks-agtevt-admin wait --for=condition=Ready nodes --all*'
         }
 
-        It 'never turns the GPU on, whatever the flag, and gives the command' {
+        It 'never turns the GPU on, and gives the command, when there is no GPU pool' {
+            & $startScript -SubscriptionId $subscription -Confirm:$false
+            $fake.calls -match '^terraform |list-skus' | Should -BeNullOrEmpty
+            $fake.messages -match "GPU.*n'est pas concerné.*gpu-start\.ps1 -SubscriptionId" | Should -HaveCount 1
+        }
+
+        It 'says in the question and at the end that a GPU node may be billed when <case>' -ForEach @(
+            @{ case = 'a pool exists'; pool = $true; flag = $false; failOn = 'nothing'; expected = 'ws0a1b2c3d4.*facturé' }
+            @{ case = 'the pools cannot be read'; pool = $false; flag = $false; failOn = 'nodepool list'; expected = 'illisible.*facturé' }
+            @{ case = 'only the flag is on'; pool = $false; flag = $true; failOn = 'nothing'; expected = 'gpu_enabled.*facturé' }
+        ) {
             try {
                 Initialize-FakePlatform
-                [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n")
+                if ($flag) { [IO.File]::WriteAllText($gpuFlag, "gpu_enabled = true`n") }
+                $fake.failOn = $failOn
+                if ($pool) { $fake.poolReadings = 1000 }
+                $question = Get-Question { & $startScript -SubscriptionId $subscription -WhatIf }
+                ($question -replace '\s+', ' ') | Should -Match "What if.*$expected"
+                $fake.calls -match ' start ' | Should -BeNullOrEmpty
+
                 & $startScript -SubscriptionId $subscription -Confirm:$false
             } finally { Clear-FakePlatform }
-            $fake.calls -match '^terraform |list-skus' | Should -BeNullOrEmpty
-            $fake.messages -match 'gpu-start\.ps1 -SubscriptionId' | Should -Not -BeNullOrEmpty
+            $fake.calls -match 'aks start' | Should -HaveCount 1
+            $fake.messages[-1] | Should -Match "$expected(.|\n)*gpu-stop\.ps1 -SubscriptionId"
+            $fake.messages -match "n'est pas concerné" | Should -BeNullOrEmpty
+        }
+
+        It 'warns about the GPU node even when the nodes are never ready' {
+            $fake.poolReadings = 1000
+            $fake.failOn = 'wait --for'
+            { & $startScript -SubscriptionId $subscription -Confirm:$false } | Should -Throw
+            $fake.messages -match 'ws0a1b2c3d4.*facturé(.|\n)*gpu-stop\.ps1' | Should -Not -BeNullOrEmpty
         }
 
         It 'stops on any other PostgreSQL error' {

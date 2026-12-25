@@ -5,7 +5,8 @@
 Starts the PostgreSQL server then the cluster, and waits for the nodes.
 
 .DESCRIPTION
-Billing of the compute resumes.
+Billing of the compute resumes. This script never turns the GPU on, but a GPU node
+the cluster was stopped with comes back with it: the question then says so.
 
 .EXAMPLE
 ./scripts/start.ps1 -SubscriptionId <id>
@@ -33,8 +34,27 @@ Assert-ResourceGroupOwned $resourceGroup $Prefix
 $cluster = "aks-$Prefix"
 $server = "psql-$Prefix"
 
-if (-not $PSCmdlet.ShouldProcess("abonnement $($account.Name)", "Démarrer $server et $cluster (la facturation reprend)")) {
+# Read before the question: the list is available on a stopped cluster too.
+$gpuWarning = ''
+try {
+    $gpuPools = @(Get-GpuPool -ResourceGroup $resourceGroup -Cluster $cluster | ForEach-Object { $_['name'] })
+    if ($gpuPools) { $gpuWarning = "Le nœud GPU $($gpuPools -join ', ') redémarre avec le cluster, et il est facturé à l'heure" }
+    elseif ((Get-GpuSetting).Enabled) { $gpuWarning = "gpu_enabled vaut true : KAITO peut recréer un nœud GPU, facturé à l'heure" }
+} catch {
+    Write-Verbose "$_"
+    $gpuWarning = "L'état du GPU est illisible : un nœud GPU peut redémarrer avec le cluster, et être facturé à l'heure"
+}
+
+$question = "Démarrer $server et $cluster (la facturation reprend)"
+if ($gpuWarning) { $question += ". ATTENTION : $gpuWarning" }
+if (-not $PSCmdlet.ShouldProcess("abonnement $($account.Name)", $question)) {
     return
+}
+
+if ($gpuWarning) {
+    $gpuWarning = "Attention : $gpuWarning. Pour l'éteindre, une fois le cluster démarré : ./scripts/gpu-stop.ps1 -SubscriptionId <SubscriptionId>"
+    # Now and at the end: a failure on the way would hide the second one.
+    Write-Information $gpuWarning -InformationAction Continue
 }
 
 try {
@@ -55,5 +75,8 @@ if ((Get-ClusterPowerState -Prefix $Prefix) -ne 'Running') {
 Invoke-Az aks get-credentials --resource-group $resourceGroup --name $cluster --admin --overwrite-existing
 Invoke-Kubectl --context "$cluster-admin" wait --for=condition=Ready nodes --all --timeout=10m
 Write-Information 'Plateforme démarrée.' -InformationAction Continue
-# A paid node is never started on the way: it takes its own script.
-Write-Information "Le GPU du modèle local n'est pas concerné. Pour l'allumer : ./scripts/gpu-start.ps1 -SubscriptionId <SubscriptionId>" -InformationAction Continue
+if ($gpuWarning) {
+    Write-Information $gpuWarning -InformationAction Continue
+} else {
+    Write-Information "Le GPU du modèle local n'est pas concerné. Pour l'allumer : ./scripts/gpu-start.ps1 -SubscriptionId <SubscriptionId>" -InformationAction Continue
+}

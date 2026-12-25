@@ -6,7 +6,8 @@ Stops the cluster and the PostgreSQL server to reduce costs. Nothing is deleted,
 
 .DESCRIPTION
 When the GPU is on, runs gpu-stop.ps1 first, which asks its own question, and
-does not stop the cluster if a GPU pool remains.
+does not stop the cluster if a GPU pool remains. A cluster that is already
+stopped bills no node: the GPU is then left as it is, with a warning.
 
 .EXAMPLE
 ./scripts/stop.ps1 -SubscriptionId <id> -WhatIf
@@ -39,7 +40,11 @@ function Test-GpuOn {
 }
 
 # A KAITO GPU pool is removed with its Workspace, which needs a running cluster.
-if (Test-GpuOn) {
+if ((Get-ClusterPowerState -Prefix $Prefix) -eq 'Stopped') {
+    if (Test-GpuOn) {
+        Write-Information "Attention : le GPU n'a pas été éteint avant l'arrêt du cluster. Son nœud n'est pas facturé pendant l'arrêt, mais il sera de nouveau facturé dès le prochain démarrage. Lancez alors : ./scripts/gpu-stop.ps1 -SubscriptionId <SubscriptionId>" -InformationAction Continue
+    }
+} elseif (Test-GpuOn) {
     $parameters = @{ SubscriptionId = $SubscriptionId; Prefix = $Prefix }
     foreach ($name in 'Confirm', 'WhatIf') { if ($PSBoundParameters.ContainsKey($name)) { $parameters[$name] = $PSBoundParameters[$name] } }
     & (Join-Path $PSScriptRoot 'gpu-stop.ps1') @parameters

@@ -424,5 +424,5 @@ function Get-MissingResourceProvider {
 Export-ModuleMember -Function Invoke-Az, Invoke-Kubectl, Invoke-Terraform, Get-AzJson, Confirm-Subscription,
 Assert-Tool, Get-TerraformOutput, Assert-ResourceGroupOwned, Get-PlanChange, Get-MissingResourceProvider,
 Initialize-Terraform, Assert-PlanDestroyAllowed, Get-ClusterPowerState, Get-PlatformTarget, Test-PlatformStateEmpty,
-Get-KubectlOutput, Get-PlatformOutput, Get-TerraformText, Get-PlanVariable, Test-ApplyStarted,
+Protect-Text, Get-KubectlOutput, Get-PlatformOutput, Get-TerraformText, Get-PlanVariable, Test-ApplyStarted,
 Get-GpuSetting, Set-GpuFlag, Restore-GpuFlag, Get-GpuPool, Get-GpuCheck

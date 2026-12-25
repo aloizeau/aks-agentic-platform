@@ -6,7 +6,8 @@ Destroys the cluster platform (terraform/platform). The Azure resources are kept
 
 .DESCRIPTION
 Needs a started cluster. Shows the destruction plan, then asks to type the name
-of the cluster. -WhatIf stops after the plan. Run it before destroy.ps1.
+of the cluster. -WhatIf stops after the plan. Run it before destroy.ps1. Refuses
+while the GPU is on: only gpu-stop.ps1 checks that its node is gone.
 
 .EXAMPLE
 ./scripts/destroy-platform.ps1 -SubscriptionId <id> -WhatIf
@@ -28,7 +29,25 @@ Import-Module (Join-Path $PSScriptRoot 'Common.psm1')
 Assert-Tool az, terraform
 $account = Confirm-Subscription -SubscriptionId $SubscriptionId
 Write-Information "Abonnement courant : $($account.Name)" -InformationAction Continue
-$cluster = (Get-PlatformTarget -Prefix $Prefix).Cluster
+$target = Get-PlatformTarget -Prefix $Prefix
+$cluster = $target.Cluster
+
+# gpu-stop.ps1 needs the platform state this script empties.
+$gpuPools = @()
+$clusterGone = $false
+try {
+    $gpuPools = @(Get-GpuPool -ResourceGroup $target.ResourceGroup -Cluster $cluster | ForEach-Object { $_['name'] })
+} catch {
+    # Without a cluster there is no pool. Any other failure proves nothing.
+    if ("$_" -notmatch '\((ResourceNotFound|ResourceGroupNotFound)\)') {
+        throw "Refus : impossible de savoir s'il reste un nœud GPU, facturé tant qu'il existe. Réessayez, ou lancez d'abord gpu-stop.ps1.`n$_"
+    }
+    $clusterGone = $true
+}
+if (-not $clusterGone -and ($gpuPools -or (Get-GpuSetting).Enabled)) {
+    $reason = if ($gpuPools) { "pool $($gpuPools -join ', ')" } else { 'gpu_enabled vaut true' }
+    throw "Refus : le GPU est allumé ($reason) et son nœud resterait facturé après la destruction. Éteignez-le d'abord : ./scripts/gpu-stop.ps1 -SubscriptionId <SubscriptionId>"
+}
 
 $planFile = 'platform-destroy.tfplan'
 try {
