@@ -2306,11 +2306,19 @@ run "portal_release" {
       strcontains(split("\n}\n", split("resource \"helm_release\" \"portal\" {", file("portal.tf"))[1])[0], "helm_release.gateway,") &&
       strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.portal,") &&
       strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.kagent,") &&
-      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.kps,") &&
-      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.agentregistry,") &&
-      strcontains(split("\n}\n", split("resource \"helm_release\" \"portal\" {", file("portal.tf"))[1])[0], "helm_release.agentregistry,")
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"oauth2_proxy\" {", file("portal.tf"))[1])[0], "helm_release.kps,")
     )
-    error_message = "portal follows External Secrets, gateway and agentregistry; each oauth2-proxy follows portal, kagent, kps and agentregistry."
+    error_message = "portal follows External Secrets and gateway; each oauth2-proxy follows portal, kagent and kps."
+  }
+  # Terraform orders whole resources: with that dependency, a registry that fails
+  # to start would withhold every interface.
+  assert {
+    condition = (
+      length(helm_release.portal) == 1 &&
+      !strcontains(file("portal.tf"), "helm_release.agentregistry") &&
+      !strcontains(file("portal.tf"), "helm_release.registry_")
+    )
+    error_message = "The kagent and Grafana UIs must not wait for the registry."
   }
 }
 
@@ -3371,6 +3379,7 @@ run "registry_has_no_cluster_rights" {
     condition = (
       length(helm_release.agentregistry[0].values) == 1 &&
       jsonencode(yamldecode(helm_release.agentregistry[0].values[0])) == jsonencode({
+        image  = { digest = "sha256:b27f0b8ebd2f79bacd93ff994962369a8b66adc22932d14e960a0a45c530ea72" }
         config = { agentRegistryMcpPort = "0" }
         database = {
           postgres = {
@@ -3383,7 +3392,7 @@ run "registry_has_no_cluster_rights" {
         rbac = { enabled = false }
       })
     )
-    error_message = "agentregistry must have no Kubernetes right, no MCP listener, and the database of registry-support."
+    error_message = "agentregistry must have no Kubernetes right, no MCP listener, a pinned image, and the database of registry-support."
   }
 }
 

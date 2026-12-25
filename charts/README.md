@@ -84,17 +84,30 @@ Grafana does not let anyone save these dashboards: change `files/*.json`, then t
 
 As for `kagent-bootstrap`, the Job carries the version (`registry-db-prep-<version>`), cannot change without a new one, and sets the password again from its Secret. `files/token.sh` is a copy of the one of `kagent-bootstrap`: change both, a test compares them.
 
-After a new password in Key Vault, make External Secrets read it (`kubectl -n agentregistry annotate externalsecret --all "force-sync=$(Get-Date -UFormat %s)" --overwrite`), bump the version, run `deploy-platform.ps1`, then restart the server, which reads its Secret only when it starts. This has not been tried on a cluster.
+After a new password in Key Vault, make External Secrets read it (`kubectl -n agentregistry annotate externalsecret --all "force-sync=$(Get-Date -UFormat %s)" --overwrite`), bump the version, run `deploy-platform.ps1`, then restart the server as below: it reads its Secret only when it starts. This has not been tried on a cluster.
 
-**Stop the server before you start another one; `rollout restart` does not.** Its role is limited to 10 connections. The server holds 6 at rest and needs 9 to start, so a second pod cannot start next to the first. To restart it:
+#### Restart or upgrade agentregistry
 
-```powershell
-kubectl -n agentregistry scale deployment agentregistry --replicas 0
-kubectl -n agentregistry wait pod -l app.kubernetes.io/name=agentregistry --for=delete --timeout=60s
-kubectl -n agentregistry scale deployment agentregistry --replicas 1
-```
+**Stop the server before another one starts: `rollout restart` and a plain upgrade do not.** Its PostgreSQL role is limited to 10 connections, because the smallest Azure server has 35 for everyone. Measured with v0.5.0 on a local PostgreSQL 16:
 
-Before an upgrade of the `agentregistry` release that changes its pod, run the first two commands: the upgrade puts the replica back.
+- a server needs 9 connections to start;
+- it then holds 6 at rest, up to 9 after some use, and keeps idle ones for 30 minutes;
+- a second pod next to the first fails with `too many connections for role "agentregistry"`. The first one keeps serving, and Terraform rolls the upgrade back when it times out.
+
+The chart always starts the new pod first. The steps below have not been tried on a cluster.
+
+1. Stop the server. The registry is unavailable from here on, its content stays in PostgreSQL:
+
+   ```powershell
+   kubectl -n agentregistry scale deployment agentregistry --replicas 0
+   kubectl -n agentregistry wait pod -l app.kubernetes.io/name=agentregistry --for=delete --timeout=60s
+   ```
+
+2. For an upgrade, change `version` and `image.digest` in `terraform/platform/registry.tf`, then run `deploy-platform.ps1`: the upgrade sets the replica back to 1. For a restart, or if the Deployment is still at 0 afterwards:
+
+   ```powershell
+   kubectl -n agentregistry scale deployment agentregistry --replicas 1
+   ```
 
 ### `registry-catalog`
 

@@ -62,9 +62,16 @@ resource "helm_release" "agentregistry" {
   namespace  = local.registry_namespace
   repository = "oci://ghcr.io/agentregistry-dev/agentregistry/charts"
   chart      = "agentregistry"
-  version    = "0.5.0"
+  # STOP before changing this, or anything that changes the pod: scale the
+  # Deployment to 0 first. The connection limit of the PostgreSQL role leaves no
+  # room for a second pod, and the chart always rolls: the upgrade would time out
+  # and roll back. Steps in charts/README.md, section registry-support.
+  version = "0.5.0"
 
   values = [yamlencode({
+    # Index of server:v0.5.0 on ghcr.io. The chart then ignores the tag: change it
+    # with every version, or the old server stays.
+    image = { digest = "sha256:b27f0b8ebd2f79bacd93ff994962369a8b66adc22932d14e960a0a45c530ea72" }
     # The default is a PostgreSQL of its own, for development.
     database = {
       postgres = {

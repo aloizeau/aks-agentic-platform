@@ -96,10 +96,14 @@ db_prep_reports_a_failure() {
 setup_sql_can_run_again() {
   local sql="$box/setup.sql"
   grep -v '^ *--' "$chart/files/registry-setup.sql" | tr -s ' \n' ' ' >"$sql"
-  check "rôle créé seulement s'il manque" grep -qE \
-    "'CREATE ROLE agentregistry [^']*' WHERE NOT EXISTS \(SELECT FROM pg_roles WHERE rolname = 'agentregistry'\) .gexec" "$sql"
+  # Least privilege: these attributes and this grant, nothing else.
+  check "rôle créé seulement s'il manque, sans autre attribut" grep -qE \
+    "'CREATE ROLE agentregistry LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE' WHERE NOT EXISTS \(SELECT FROM pg_roles WHERE rolname = 'agentregistry'\) .gexec" "$sql"
   check "mot de passe et limite à chaque passage" grep -qF \
     "ALTER ROLE agentregistry LOGIN PASSWORD :'registry_password' CONNECTION LIMIT 10;" "$sql"
+  check "un seul CREATE ROLE" equals "$(grep -oiE '\bcreate +(role|user|group)\b' "$sql" | wc -l)" 1
+  check "un seul ALTER" equals "$(grep -oiE '\balter\b' "$sql" | wc -l)" 1
+  check "un seul GRANT" equals "$(grep -oiE '\bgrant\b' "$sql" | wc -l)" 1
   check "droits sur la base" grep -qF "GRANT CONNECT, CREATE ON DATABASE agentregistry TO agentregistry;" "$sql"
   # A GRANT without the right to grant is only a warning.
   check "droits vérifiés" grep -qF "has_database_privilege('agentregistry', 'agentregistry', 'CREATE')" "$sql"

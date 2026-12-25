@@ -53,6 +53,12 @@ every_document_accepted_is_a_success() {
   check "code de sortie" equals "$?" 0
   check "résultat affiché" grep -qF "Agent/a : unchanged" "$box/out.log"
   check "un seul appel" equals "$(grep -c '' "$box/curl.log")" 1
+  # Without them, a pod the network policy does not know yet fails at once, and a
+  # registry that never answers holds the Job until its deadline.
+  local option
+  for option in '--fail-with-body' '--retry 10' '--retry-delay 3' '--retry-all-errors' '--connect-timeout 5' '--max-time 60'; do
+    check "option $option" grep -qF -- " $option " <<<" $(cat "$box/curl.log") "
+  done
   check "adresse" grep -qE ' http://registry\.example:12121/v0/apply$' "$box/curl.log"
   check "corps YAML, octet pour octet" grep -qF -- "--header Content-Type: application/yaml --data-binary @$box/catalog.yaml" "$box/curl.log"
 }

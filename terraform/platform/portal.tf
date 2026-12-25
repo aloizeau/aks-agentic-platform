@@ -89,7 +89,6 @@ resource "helm_release" "portal" {
   depends_on = [
     helm_release.external_secrets,
     helm_release.gateway,
-    helm_release.agentregistry,
     kubernetes_namespace_v1.portal,
   ]
 }
@@ -168,11 +167,11 @@ resource "helm_release" "oauth2_proxy" {
   timeout = 600
 
   # Terraform orders the whole resource, not each instance: every proxy waits for
-  # every UI.
+  # every UI listed here. The registry is left out, so that its failure does not
+  # withhold the others: its proxy starts without it and answers 502 until it is up.
   depends_on = [
     helm_release.portal,
     helm_release.kagent,
     helm_release.kps,
-    helm_release.agentregistry,
   ]
 }
