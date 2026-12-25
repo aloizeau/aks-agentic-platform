@@ -1,0 +1,6 @@
+# terraform/platform/monitoring.tf sets every value. The defaults below let
+# "helm lint" and "helm template" run on the chart alone.
+
+# Grafana folder of the dashboards. The sidecar of Grafana reads it in the
+# annotation that grafana.sidecar.dashboards.folderAnnotation names.
+folder: Plateforme

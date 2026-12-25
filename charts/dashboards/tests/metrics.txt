@@ -1,0 +1,26 @@
+# The metrics the dashboards may use: "<type> <name>", as in the sources of the
+# exporters. A histogram is queried as <name>_bucket, <name>_sum or <name>_count,
+# never by its bare name, which returns nothing.
+#
+# agentgateway v1.8.1, schema/metrics.md. Its gen_ai histograms are in seconds,
+# but their names do not say so.
+counter agentgateway_requests_total
+histogram agentgateway_request_duration_seconds
+counter agentgateway_mcp_requests_total
+counter agentgateway_cost_catalog_lookups_total
+counter agentgateway_gen_ai_client_cost_usd_total
+histogram agentgateway_gen_ai_client_token_usage
+histogram agentgateway_gen_ai_server_request_duration
+histogram agentgateway_gen_ai_server_time_to_first_token
+histogram agentgateway_gen_ai_server_time_per_output_token
+histogram agentgateway_gen_ai_server_inter_chunk_latency
+# vLLM, as KAITO v0.6.0 documents it, website/docs/monitoring.md.
+gauge vllm:num_requests_running
+gauge vllm:num_requests_waiting
+gauge vllm:gpu_cache_usage_perc
+counter vllm:prompt_tokens_total
+counter vllm:generation_tokens_total
+counter vllm:request_success_total
+histogram vllm:time_to_first_token_seconds
+histogram vllm:time_per_output_token_seconds
+histogram vllm:e2e_request_latency_seconds

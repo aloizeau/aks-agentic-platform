@@ -1,0 +1,509 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "Les appels aux agents par MCP, et les appels de modèle des agents.",
+  "editable": false,
+  "graphTooltip": 1,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Outils MCP",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Appels d'outils MCP, par outil et par résultat",
+      "description": "« invoke_agent » lance un agent ; l'agent appelé n'est pas connu de la passerelle. Total approché, pas une facture : Prometheus ne compte pas la première valeur d'une nouvelle série.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (resource, outcome) (increase(agentgateway_mcp_requests_total{gateway=\"agentgateway-system/ai-gateway\", method=\"tools/call\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "resource": 0,
+              "outcome": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "resource": "Outil",
+              "outcome": "Résultat",
+              "Value": "Appels"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Aucun appel"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Résultat"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "success": {
+                        "text": "Succès",
+                        "index": 0
+                      },
+                      "tool_error": {
+                        "text": "Erreur de l'outil",
+                        "index": 1
+                      },
+                      "protocol_error": {
+                        "text": "Erreur de protocole",
+                        "index": 2
+                      },
+                      "gateway_error": {
+                        "text": "Refus ou erreur HTTP",
+                        "index": 3
+                      },
+                      "unknown": {
+                        "text": "Inconnu",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Appels"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Appels",
+            "desc": true
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Erreurs de la passerelle sur /mcp, par code HTTP",
+      "description": "Réponses 4xx et 5xx : 401, jeton absent ou refusé ; 429, limite atteinte ; 5xx, kagent injoignable ou trop lent. Un 405 est normal : certains clients essaient un flux que la passerelle ne propose pas.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (status) (increase(agentgateway_requests_total{gateway=\"agentgateway-system/ai-gateway\", route=\"agentgateway-system/kagent-mcp\", status=~\"[45]..\"}[$__interval]))",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "Aucune erreur",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "interval": "1m",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      }
+    },
+    {
+      "id": 4,
+      "type": "row",
+      "title": "Appels de modèle faits par les agents",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      }
+    },
+    {
+      "id": 5,
+      "type": "bargauge",
+      "title": "Coût par agent",
+      "description": "Prix publics en dollars, connus de la passerelle. Le modèle local n'est pas tarifé au jeton : son coût est celui du nœud GPU. Total approché, pas une facture : Prometheus ne compte pas la première valeur d'une nouvelle série.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sort_desc(sum by (user) (increase(agentgateway_gen_ai_client_cost_usd_total{gateway=\"agentgateway-system/ai-gateway\", user=~\"agent-.*\"}[$__range])))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{user}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "min": 0,
+          "noValue": "Aucun coût",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "left",
+        "sizing": "manual",
+        "minVizHeight": 20,
+        "maxVizHeight": 36,
+        "text": {
+          "titleSize": 14,
+          "valueSize": 16
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 11
+      }
+    },
+    {
+      "id": 6,
+      "type": "bargauge",
+      "title": "Jetons d'entrée par agent",
+      "description": "Les jetons lus dans le cache sont compris. Total approché, pas une facture : Prometheus ne compte pas la première valeur d'une nouvelle série.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sort_desc(sum by (user) (increase(agentgateway_gen_ai_client_token_usage_sum{gateway=\"agentgateway-system/ai-gateway\", user=~\"agent-.*\", gen_ai_token_type=\"input\"}[$__range])))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{user}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "Aucun jeton",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "left",
+        "sizing": "manual",
+        "minVizHeight": 20,
+        "maxVizHeight": 36,
+        "text": {
+          "titleSize": 14,
+          "valueSize": 16
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 11
+      }
+    },
+    {
+      "id": 7,
+      "type": "bargauge",
+      "title": "Jetons de sortie par agent",
+      "description": "Total approché, pas une facture : Prometheus ne compte pas la première valeur d'une nouvelle série.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sort_desc(sum by (user) (increase(agentgateway_gen_ai_client_token_usage_sum{gateway=\"agentgateway-system/ai-gateway\", user=~\"agent-.*\", gen_ai_token_type=\"output\"}[$__range])))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{user}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "Aucun jeton",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "left",
+        "sizing": "manual",
+        "minVizHeight": 20,
+        "maxVizHeight": 36,
+        "text": {
+          "titleSize": 14,
+          "valueSize": 16
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 11
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Erreurs des appels de modèle, par agent et par code HTTP",
+      "description": "Réponses 4xx et 5xx reçues par les agents ; 429, limite de l'agent ou du fournisseur. Total approché, pas une facture : Prometheus ne compte pas la première valeur d'une nouvelle série.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (user, status) (increase(agentgateway_requests_total{gateway=\"agentgateway-system/ai-gateway\", user=~\"agent-.*\", status=~\"[45]..\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "user": 0,
+              "status": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "user": "Agent",
+              "status": "Code HTTP",
+              "Value": "Erreurs"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Aucune erreur"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Erreurs"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Erreurs",
+            "desc": true
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      }
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 42,
+  "tags": [
+    "plateforme"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Agents et MCP",
+  "uid": "plateforme-agents-mcp"
+}

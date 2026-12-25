@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["folder"],
+  "properties": {
+    "folder": {
+      "description": "The sidecar makes a directory of it: a name, not a path.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^./][^/]*$"
+    }
+  }
+}

@@ -1,0 +1,59 @@
+suite: ConfigMaps of the dashboards
+release:
+  name: dashboards
+  namespace: monitoring-test
+templates:
+  - configmaps.yaml
+tests:
+  - it: one_config_map_per_dashboard_with_the_label_the_sidecar_reads
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: metadata.namespace
+          value: monitoring-test
+      # A string: Kubernetes refuses a number here.
+      - equal:
+          path: metadata.labels.grafana_dashboard
+          value: "1"
+      - equal:
+          path: metadata.annotations.grafana_folder
+          value: Plateforme
+      - equal:
+          path: metadata.name
+          value: dashboards-agents-et-mcp
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: dashboards-usage-et-cout
+        documentIndex: 1
+
+  # The sidecar writes the file under the name of the key.
+  - it: the_json_is_copied_as_is
+    asserts:
+      - matchRegex:
+          path: data["agents-et-mcp.json"]
+          pattern: '(?s)^\{\n.*"legendFormat": "\{\{user\}\}".*"uid": "plateforme-agents-mcp".*\}\n$'
+        documentIndex: 0
+      - matchRegex:
+          path: data["usage-et-cout.json"]
+          pattern: '(?s)^\{\n.*"legendFormat": "\{\{model\}\}".*"uid": "plateforme-usage-cout".*\}\n$'
+        documentIndex: 1
+
+  - it: the_folder_can_change
+    set:
+      folder: Autre
+    asserts:
+      - equal:
+          path: metadata.annotations.grafana_folder
+          value: Autre
+
+  # The sidecar makes a directory of the folder: "/" or ".." would write elsewhere.
+  - it: refuses_a_folder_that_is_a_path
+    set:
+      folder: ../provisioning
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/folder'"

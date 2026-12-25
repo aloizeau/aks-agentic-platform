@@ -11,6 +11,7 @@ The manifests that `terraform/platform` installs. Terraform sets the values; the
 | `agents` | The agents published with kagent, one `ModelConfig` and one `Agent` each, calling the internal gateway with a token that Agent Substrate signs, and the `Harness` that runs them |
 | `librechat-support` | What the official LibreChat chart needs next to it: the ServiceAccount and SecretStore that read Key Vault, the three ExternalSecrets that fill its Secrets (application, Meilisearch, MongoDB) and, with `chatHost`, the route on `public-gateway` |
 | `monitoring-support` | What kube-prometheus-stack needs next to it: the NetworkPolicy that lets only the oauth2-proxy of Grafana and Prometheus reach Grafana |
+| `dashboards` | The two Grafana dashboards, in French, one ConfigMap per file of `files/`: usage and cost, agents and MCP. The sidecar of Grafana loads them into the folder `folder` |
 | `portal` | What oauth2-proxy needs in front of the admin UIs: the ServiceAccount it runs under, which also reads Key Vault, and per entry of `uis` a Secret (cookie secret and client ID, no client secret) and a route on `public-gateway`, limited to the HTTP `methods` of the entry when it lists some |
 
 ## Change a chart
@@ -73,13 +74,17 @@ After new values in Key Vault, for example with a new `secret_version` (see [SEC
    kubectl -n kagent rollout restart deployment/kagent-controller
    ```
 
+### `dashboards`
+
+Grafana does not let anyone save these dashboards: change `files/*.json`, then the version. A metric that is not in `tests/metrics.txt` fails the tests: add it there from the documentation of its exporter, not from memory.
+
 ## Tests
 
 The `charts` job of [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs, for each chart:
 
 1. `helm lint` and `helm unittest` (helm-unittest plugin, tests in `tests/`);
 2. `helm template` piped to kubeconform, with the default values, then with each `ci/*.yaml` of the chart, which turns optional parts on;
-3. every `tests/*_test.sh`: for `kagent-bootstrap`, the scripts of the chart with fake commands; for `gateway`, a byte-for-byte comparison of the render without its kagent options with the files of `tests/golden/`.
+3. every `tests/*_test.sh`: for `kagent-bootstrap`, the scripts of the chart with fake commands; for `gateway`, a byte-for-byte comparison of the render without its kagent options with the files of `tests/golden/`; for `dashboards`, the JSON model, the PromQL syntax and the metric names. That one needs `jq` and `promtool`, at the version the workflow pins.
 
 To run `helm lint` and `helm unittest` locally:
 

@@ -2862,6 +2862,37 @@ run "kps_is_pinned_and_named" {
   }
 }
 
+# The sidecar of Grafana finds the ConfigMaps by the label of the chart. The
+# folder is read in the annotation that kps names.
+run "dashboards_follow_kps" {
+  command = plan
+
+  assert {
+    condition = (
+      helm_release.dashboards[0].name == "dashboards" &&
+      helm_release.dashboards[0].namespace == "monitoring" &&
+      helm_release.dashboards[0].repository == null &&
+      endswith(helm_release.dashboards[0].chart, "/charts/dashboards") &&
+      helm_release.dashboards[0].version == yamldecode(file("${helm_release.dashboards[0].chart}/Chart.yaml")).version &&
+      helm_release.dashboards[0].wait == true &&
+      helm_release.dashboards[0].atomic == true
+    )
+    error_message = "dashboards must install the local chart, at its version, in monitoring."
+  }
+  assert {
+    condition     = jsonencode(yamldecode(helm_release.dashboards[0].values[0])) == jsonencode({ folder = "Plateforme" })
+    error_message = "The dashboards go in the Plateforme folder of Grafana."
+  }
+  # A plan does not show depends_on: read it in the body of the resource.
+  assert {
+    condition = (
+      helm_release.dashboards[0].name == "dashboards" &&
+      strcontains(split("\n}\n", split("resource \"helm_release\" \"dashboards\" {", file("monitoring.tf"))[1])[0], "depends_on = [helm_release.kps]")
+    )
+    error_message = "dashboards must be installed after kps."
+  }
+}
+
 # A plan does not show depends_on: read it in the body of the resources.
 run "kps_precedes_agentgateway" {
   command = plan
@@ -3131,7 +3162,8 @@ run "nothing_from_monitoring_when_disabled" {
     condition = (
       length(kubernetes_namespace_v1.monitoring) == 0 &&
       length(helm_release.monitoring_support) == 0 &&
-      length(helm_release.kps) == 0
+      length(helm_release.kps) == 0 &&
+      length(helm_release.dashboards) == 0
     )
     error_message = "With monitoring_enabled = false nothing of monitoring.tf may exist."
   }

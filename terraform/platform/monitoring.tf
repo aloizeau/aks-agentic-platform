@@ -155,3 +155,22 @@ resource "helm_release" "kps" {
     kubernetes_namespace_v1.monitoring,
   ]
 }
+
+# The sidecar of Grafana loads the ConfigMaps of this chart, one per dashboard.
+resource "helm_release" "dashboards" {
+  count = var.monitoring_enabled ? 1 : 0
+
+  name      = "dashboards"
+  namespace = local.monitoring_namespace
+  chart     = "${path.module}/../../charts/dashboards"
+  version   = "0.1.0"
+
+  values = [yamlencode({
+    folder = "Plateforme"
+  })]
+
+  wait   = true
+  atomic = true
+
+  depends_on = [helm_release.kps]
+}

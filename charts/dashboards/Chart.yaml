@@ -1,0 +1,7 @@
+apiVersion: v2
+name: dashboards
+description: The Grafana dashboards of the platform, one ConfigMap each.
+type: application
+# Bump it with every template or dashboard change: Terraform compares the version
+# and the values, not the files. monitoring.tf pins the same.
+version: 0.1.0
