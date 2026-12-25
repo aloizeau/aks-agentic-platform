@@ -20,8 +20,16 @@ locals {
   podcert_namespace   = "podcertificate-controller-system"
   portal_namespace    = "portal"
 
+  # Release of the oauth2-proxy in front of the kagent UI, the only one its
+  # network policy lets in.
+  kagent_proxy_instance = "oauth2-proxy-kagent"
+
   # Imposed by the federated identity of Grafana.
   monitoring_namespace = "monitoring"
+
+  # The Prometheus object of the release kps. The Prometheus operator puts this
+  # name in a label of its pods, by which the network policies know them.
+  prometheus_name = "kps-kube-prometheus-stack-prometheus"
 
   # Release of the oauth2-proxy in front of Grafana, the only one its network
   # policy lets in.

@@ -7,7 +7,8 @@ values:
 templates:
   - networkpolicy.yaml
 tests:
-  - it: ui_accepts_only_the_portal
+  # In "from", a namespace and a pod selector of one entry must both match.
+  - it: ui_accepts_only_its_proxy
     documentSelector:
       path: metadata.name
       value: kagent-ui
@@ -33,11 +34,13 @@ tests:
                   - namespaceSelector:
                       matchLabels:
                         kubernetes.io/metadata.name: portal-test
+                    podSelector:
+                      matchLabels:
+                        app.kubernetes.io/instance: proxy-test
                 ports:
                   - protocol: TCP
                     port: 8080
 
-  # In "from", a namespace and a pod selector of one entry must both match.
   - it: controller_accepts_only_ui_gateway_and_egress
     documentSelector:
       path: metadata.name
@@ -127,3 +130,10 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/callers/portalNamespace'"
+
+  - it: refuses an empty proxy instance, whose selector would match nothing
+    set:
+      callers.proxyInstance: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/callers/proxyInstance'"

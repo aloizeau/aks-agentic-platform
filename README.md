@@ -402,8 +402,8 @@ A `gpu_enabled` or `gpu_instance_type` left in `terraform/terraform.tfvars` only
 Two Jobs do what the kagent CLI does outside Helm. Terraform waits for them, up to ten minutes. **If one fails, Helm removes it with its logs**, so follow them from another terminal while `deploy-platform.ps1` applies:
 
 ```powershell
-kubectl -n ate-system logs --follow job/substrate-pki-0.1.3
-kubectl -n kagent logs --follow job/db-prep-0.1.3 --all-containers
+kubectl -n ate-system logs --follow job/substrate-pki-0.1.4
+kubectl -n kagent logs --follow job/db-prep-0.1.4 --all-containers
 ```
 
 The number is the `version` of [charts/kagent-bootstrap/Chart.yaml](charts/kagent-bootstrap/Chart.yaml). The commands fail until the Job and its container exist: repeat them.
@@ -724,8 +724,8 @@ The rest was read in the sources, never run. In the order of the risk:
 
 | # | To confirm | How to see it |
 |---|---|---|
-| 1 | The SQL Job on Azure: its administrator is not a superuser, and may be refused the creation of the schemas. Its Entra ID token too | `kubectl -n kagent logs job/db-prep-0.1.3 --all-containers` contains `Base de données prête.` |
-| 2 | The certificate Job: download from GitHub, then the tool of Agent Substrate run in a pod | `kubectl -n ate-system logs job/substrate-pki-0.1.3` ends with `Autorités prêtes.` |
+| 1 | The SQL Job on Azure: its administrator is not a superuser, and may be refused the creation of the schemas. Its Entra ID token too | `kubectl -n kagent logs job/db-prep-0.1.4 --all-containers` contains `Base de données prête.` |
+| 2 | The certificate Job: download from GitHub, then the tool of Agent Substrate run in a pod | `kubectl -n ate-system logs job/substrate-pki-0.1.4` ends with `Autorités prêtes.` |
 | 3 | The charts of kagent and Agent Substrate: never downloaded, only read in their repositories. Each release must be ready within its timeout, ten minutes at most | `helm list -A` shows `deployed` everywhere |
 | 4 | The published chart of kagent contains the image of the agents, in `files/builtin-harness-images.json`: the project adds this file at release time, and it is not in the repository | `kubectl -n kagent get configmap kagent-controller -o yaml` shows an image in `harnessImages.kagent`. Without it, `kubectl -n kagent get agents -o yaml` reports `no default image configured` |
 | 5 | The identities that Agent Substrate accepts, `bootstrapOwners` and `ingressAllowedSPIFFEIDs` of the release `substrate` in `terraform/platform/kagent.tf`: a wrong value prevents kagent from creating the agents, or from calling them | `kubectl -n kagent get agents` shows `READY` at `True`, then the last line of `Test-Platform.ps1` is `OUI`. Otherwise, look for a refused permission in `kubectl -n kagent logs deployment/kagent-controller` (creation) and for refused connections in `kubectl -n ate-system logs deployment/atenet-router` (call) |

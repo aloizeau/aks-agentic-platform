@@ -38,10 +38,11 @@
     "monitoring": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "namespace"],
+      "required": ["enabled", "namespace", "prometheusName"],
       "properties": {
         "enabled": { "type": "boolean" },
-        "namespace": { "$ref": "#/definitions/dnsLabel" }
+        "namespace": { "$ref": "#/definitions/dnsLabel" },
+        "prometheusName": { "$ref": "#/definitions/dnsLabel" }
       }
     }
   }

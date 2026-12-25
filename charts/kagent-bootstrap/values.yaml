@@ -28,6 +28,8 @@ postgres:
 callers:
   # Namespace of the proxy that signs users in.
   portalNamespace: portal
+  # Its release name: the label app.kubernetes.io/instance of its pods.
+  proxyInstance: oauth2-proxy-kagent
   # The internal gateway, which publishes /mcp.
   gatewayNamespace: agentgateway-system
   gatewayName: ai-gateway

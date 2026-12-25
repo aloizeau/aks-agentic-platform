@@ -84,7 +84,7 @@ resource "helm_release" "kagent_bootstrap" {
   name      = "kagent-bootstrap"
   namespace = local.kagent_namespace
   chart     = "${path.module}/../../charts/kagent-bootstrap"
-  version   = "0.1.3"
+  version   = "0.1.4"
 
   values = [yamlencode({
     keyVaultUrl = local.azure.key_vault_uri
@@ -102,6 +102,7 @@ resource "helm_release" "kagent_bootstrap" {
     }
     callers = {
       portalNamespace  = local.portal_namespace
+      proxyInstance    = local.kagent_proxy_instance
       gatewayNamespace = local.gateway_namespace
       gatewayName      = local.gateway_name
     }

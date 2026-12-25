@@ -12,10 +12,11 @@ set:
   monitoring:
     enabled: true
     namespace: monitoring-test
+    prometheusName: prometheus-test
 tests:
   # In "from", a namespace and a pod selector of one entry must both match. No
   # egress rule: the pod downloads the model.
-  - it: only the internal gateway and the monitoring reach the model
+  - it: only the internal gateway and Prometheus reach the model
     asserts:
       - hasDocuments:
           count: 1
@@ -44,6 +45,10 @@ tests:
                   - namespaceSelector:
                       matchLabels:
                         kubernetes.io/metadata.name: monitoring-test
+                    podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: prometheus
+                        operator.prometheus.io/name: prometheus-test
                 ports:
                   - protocol: TCP
                     port: 5000
@@ -72,3 +77,10 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/callers/gatewayName'"
+
+  - it: refuses an empty Prometheus name, whose selector would match nothing
+    set:
+      monitoring.prometheusName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/monitoring/prometheusName'"

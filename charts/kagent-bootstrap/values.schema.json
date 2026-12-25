@@ -54,9 +54,10 @@
     "callers": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["portalNamespace", "gatewayNamespace", "gatewayName"],
+      "required": ["portalNamespace", "proxyInstance", "gatewayNamespace", "gatewayName"],
       "properties": {
         "portalNamespace": { "$ref": "#/definitions/dnsLabel" },
+        "proxyInstance": { "$ref": "#/definitions/dnsLabel" },
         "gatewayNamespace": { "$ref": "#/definitions/dnsLabel" },
         "gatewayName": { "$ref": "#/definitions/dnsLabel" }
       }

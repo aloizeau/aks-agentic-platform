@@ -10,5 +10,6 @@ postgres:
   adminUser: id-test-db-prep
 callers:
   portalNamespace: portal-test
+  proxyInstance: proxy-test
   gatewayNamespace: gateway-test
   gatewayName: gw-test

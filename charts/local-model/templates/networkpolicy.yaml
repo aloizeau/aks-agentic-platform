@@ -22,10 +22,15 @@ spec:
             matchLabels:
               gateway.networking.k8s.io/gateway-name: {{ .Values.callers.gatewayName | quote }}
         {{- if .Values.monitoring.enabled }}
-        # Prometheus: the metrics are on the same port.
+        # Prometheus, and no other pod of its namespace: the metrics are on the same
+        # port. These labels are set by the Prometheus operator.
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.monitoring.namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              operator.prometheus.io/name: {{ .Values.monitoring.prometheusName | quote }}
         {{- end }}
       ports:
         - protocol: TCP

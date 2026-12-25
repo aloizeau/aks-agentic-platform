@@ -71,7 +71,7 @@ An agent calls the gateway with a token that Agent Substrate signs and renews, v
 kagent runs in `trusted-proxy` mode: it reads the user from the token of the request, and refuses an expired one, but **does not check its signature**. Whoever reaches its controller directly can pretend to be anyone. What protects it:
 
 - the internal gateway and oauth2-proxy, which check who the user is before they pass a request on;
-- a NetworkPolicy, which admits to the controller only the kagent UI, the internal gateway and the outbound proxy of Agent Substrate. Another one admits to the UI every pod of the namespace `portal`, the proxies of Grafana and the registry included. They are installed before kagent. They have never been tested on a cluster.
+- a NetworkPolicy, which admits to the controller only the kagent UI, the internal gateway and the outbound proxy of Agent Substrate. Another one admits to the UI only its own oauth2-proxy, in the namespace `portal`. They are installed before kagent. They have never been tested on a cluster.
 
 `kubectl port-forward` is not subject to these policies: a cluster administrator can act as any user.
 
@@ -121,7 +121,9 @@ An identity chosen this way gives little: every user is a `Viewer`, and Grafana 
 
 ### Prometheus has no authentication
 
-Prometheus answers any pod of the cluster on port 9090, and no NetworkPolicy protects it: **any pod can read all the metrics, the usage of each user included.** It has no public address.
+Prometheus asks nobody for a password, and its metrics include the usage of each user. Its only protection is a NetworkPolicy, which admits only Grafana on port 9090. `kubectl port-forward` is not subject to it. Prometheus has no public address.
+
+**Behind that policy, Grafana hands out the same data.** A user signed in to Grafana can query everything Prometheus holds, not only what the dashboards show. This policy has never been tested on a cluster.
 
 ## Registry
 
@@ -138,7 +140,7 @@ The PostgreSQL role of agentregistry owns nothing but its own content: it may co
 
 ## Local model
 
-The server of the local model asks nobody for a token. A NetworkPolicy admits to it only the internal gateway, which checks the token and the limits, and, with `monitoring_enabled`, every pod of the namespace `monitoring`, because the metrics are on the same port. The model has no public address. Outbound traffic is not restricted: the pod downloads the weights from the Microsoft registry.
+The server of the local model asks nobody for a token. A NetworkPolicy admits to it only the internal gateway, which checks the token and the limits, and, with `monitoring_enabled`, Prometheus, because the metrics are on the same port. The model has no public address. Outbound traffic is not restricted: the pod downloads the weights from the Microsoft registry.
 
 ## Accepted exceptions
 

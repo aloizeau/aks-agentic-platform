@@ -22,3 +22,5 @@ callers:
 monitoring:
   enabled: false
   namespace: monitoring
+  # Name of the Prometheus object of kube-prometheus-stack.
+  prometheusName: kps-kube-prometheus-stack-prometheus

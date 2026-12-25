@@ -11,21 +11,23 @@ resource "kubernetes_namespace_v1" "monitoring" {
   }
 }
 
-# The network policy of Grafana, which must exist before Grafana starts.
+# The network policies of Grafana and Prometheus. That of Grafana must exist before
+# Grafana starts.
 resource "helm_release" "monitoring_support" {
   count = var.monitoring_enabled ? 1 : 0
 
   name      = "monitoring-support"
   namespace = local.monitoring_namespace
   chart     = "${path.module}/../../charts/monitoring-support"
-  version   = "0.2.0"
+  version   = "0.3.0"
 
   values = [yamlencode({
     callers = {
       portalNamespace      = local.portal_namespace
       grafanaProxyInstance = local.grafana_proxy_instance
-      # The Prometheus object, named after the release below.
-      prometheusName = "kps-kube-prometheus-stack-prometheus"
+      prometheusName       = local.prometheus_name
+      # The release below.
+      grafanaInstance = "kps"
     }
   })]
 
@@ -123,7 +125,7 @@ resource "helm_release" "kps" {
       }
     })],
     # Behind oauth2-proxy, which signs users in with Entra ID, Grafana trusts the
-    # name in the header: only the network policy above protects it. Without a
+    # name in the header: only its network policy above protects it. Without a
     # public host there is no proxy, and Grafana keeps its own sign-in.
     local.grafana_host == null ? [] : [yamlencode({
       grafana = {

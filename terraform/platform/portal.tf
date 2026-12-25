@@ -102,8 +102,8 @@ resource "helm_release" "oauth2_proxy" {
   for_each = local.uis
 
   # Also the name of the Service, which the route of the portal chart targets,
-  # and the label by which the network policies of Grafana and of the registry
-  # know their proxy.
+  # and the label by which the network policies of the kagent UI, Grafana and
+  # the registry know their proxy.
   name       = "oauth2-proxy-${each.key}"
   namespace  = local.portal_namespace
   repository = "https://oauth2-proxy.github.io/manifests"

@@ -6,5 +6,6 @@ postgres:
   adminUser: id-example-db-prep
 callers:
   portalNamespace: portal
+  proxyInstance: oauth2-proxy-kagent
   gatewayNamespace: agentgateway-system
   gatewayName: ai-gateway

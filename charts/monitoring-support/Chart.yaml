@@ -1,7 +1,7 @@
 apiVersion: v2
 name: monitoring-support
-description: What kube-prometheus-stack needs next to it, the network policy that says who may reach Grafana.
+description: What kube-prometheus-stack needs next to it, the network policies that say who may reach Grafana and Prometheus.
 type: application
 # Bump it with every template change: Terraform compares the version and the
 # values, not the templates. monitoring.tf pins the same.
-version: 0.2.0
+version: 0.3.0

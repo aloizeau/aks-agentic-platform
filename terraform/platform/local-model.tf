@@ -18,7 +18,7 @@ resource "helm_release" "local_model" {
   name      = "local-model"
   namespace = local.local_model_namespace
   chart     = "${path.module}/../../charts/local-model"
-  version   = "0.1.0"
+  version   = "0.1.1"
 
   values = [yamlencode({
     workspace = merge(
@@ -34,8 +34,9 @@ resource "helm_release" "local_model" {
       gatewayName      = local.gateway_name
     }
     monitoring = {
-      enabled   = var.monitoring_enabled
-      namespace = local.monitoring_namespace
+      enabled        = var.monitoring_enabled
+      namespace      = local.monitoring_namespace
+      prometheusName = local.prometheus_name
     }
   })]
 

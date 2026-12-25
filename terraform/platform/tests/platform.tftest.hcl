@@ -1306,6 +1306,7 @@ run "kagent_bootstrap_release" {
       }
       callers = {
         portalNamespace  = "portal"
+        proxyInstance    = "oauth2-proxy-kagent"
         gatewayNamespace = "agentgateway-system"
         gatewayName      = "ai-gateway"
       }
@@ -2400,6 +2401,14 @@ run "oauth2_proxy_is_pinned" {
     )
     error_message = "oauth2-proxy must be chart 10.7.4. The chart names its Service after the release: the route expects oauth2-proxy-kagent."
   }
+  # The chart sets the label app.kubernetes.io/instance to the release name.
+  assert {
+    condition = (
+      helm_release.oauth2_proxy["kagent"].name == yamldecode(helm_release.kagent_bootstrap[0].values[0]).callers.proxyInstance &&
+      helm_release.oauth2_proxy["kagent"].namespace == yamldecode(helm_release.kagent_bootstrap[0].values[0]).callers.portalNamespace
+    )
+    error_message = "The network policy of the kagent UI must let this very proxy in."
+  }
 }
 
 run "oauth2_proxy_uses_federated_auth_and_no_secret" {
@@ -2947,9 +2956,18 @@ run "kps_is_pinned_and_named" {
         portalNamespace      = "portal"
         grafanaProxyInstance = "oauth2-proxy-grafana"
         prometheusName       = "kps-kube-prometheus-stack-prometheus"
+        grafanaInstance      = "kps"
       }
     })
-    error_message = "Only the oauth2-proxy of Grafana, in portal, and the Prometheus of kps may reach Grafana."
+    error_message = "Only the oauth2-proxy of Grafana, in portal, and the Prometheus of kps may reach Grafana, and only the Grafana of kps may reach Prometheus."
+  }
+  # A selector that matches nothing would cut Grafana from Prometheus.
+  assert {
+    condition = (
+      helm_release.kps[0].name == yamldecode(helm_release.monitoring_support[0].values[0]).callers.grafanaInstance &&
+      "${helm_release.kps[0].name}-${helm_release.kps[0].chart}-prometheus" == yamldecode(helm_release.monitoring_support[0].values[0]).callers.prometheusName
+    )
+    error_message = "The policies must know Grafana and Prometheus by the names the release kps gives them."
   }
   assert {
     condition     = output.monitoring_enabled == true
@@ -3782,8 +3800,9 @@ run "workspace_only_when_gpu_on" {
         gatewayName      = "ai-gateway"
       }
       monitoring = {
-        enabled   = true
-        namespace = "monitoring"
+        enabled        = true
+        namespace      = "monitoring"
+        prometheusName = "kps-kube-prometheus-stack-prometheus"
       }
     })
     error_message = "The chart must get the Workspace, the gateway that calls it and the monitoring."
@@ -3830,8 +3849,9 @@ run "local_model_follows_its_variables" {
         gatewayName      = "ai-gateway"
       }
       monitoring = {
-        enabled   = false
-        namespace = "monitoring"
+        enabled        = false
+        namespace      = "monitoring"
+        prometheusName = "kps-kube-prometheus-stack-prometheus"
       }
     })
     error_message = "The Workspace must follow the variables, under a DNS label."
