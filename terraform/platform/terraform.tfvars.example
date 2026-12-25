@@ -1,0 +1,82 @@
+# Optional. Copy to terraform.tfvars (ignored by git) and uncomment what you
+# change: every variable has a default. Never put a secret here.
+# Not here: subscription_id, which the scripts pass; the state_* values, which
+# bootstrap-state.ps1 writes; gpu_enabled, which gpu-start.ps1 and gpu-stop.ps1
+# write to gpu.auto.tfvars.
+
+# -----------------------------------------------------------------------------
+# Components, all on by default. For a first deployment, start with the three at
+# false, then turn them on one by one (see README.md). Turning one off destroys
+# it: deploy-platform.ps1 then asks for -AllowDestroy.
+# -----------------------------------------------------------------------------
+# monitoring_enabled = false # Prometheus and Grafana; false deletes the history
+# registry_enabled   = false # agentregistry; false keeps its database
+# kagent_enabled     = false # Agent Substrate, kagent and the agents
+
+# Choose the size before the first deployment: a later change does not resize the
+# volume, a managed disk billed even when the cluster is stopped.
+# prometheus_retention_days = 15
+# prometheus_storage_gb     = 20 # GiB
+
+# -----------------------------------------------------------------------------
+# Local model, served by KAITO on a GPU node. Published even while the GPU is off:
+# the gateway then answers that it is stopped. Change it with the GPU off.
+# -----------------------------------------------------------------------------
+# kaito_model = {
+#   name          = "Phi-4-mini"
+#   preset        = "phi-4-mini-instruct"
+#   served_model  = "phi-4-mini-instruct"
+#   max_model_len = null # tokens; null: KAITO measures what fits
+# }
+# gpu_instance_type = "Standard_NV36ads_A10_v5"
+
+# Your own OpenAI-compatible server instead: both lines are needed.
+# kaito_model = null
+# local_model = {
+#   name         = "my-model"
+#   base_url     = "http://my-server.my-namespace.svc.cluster.local/v1"
+#   served_model = "my-model"
+# }
+
+# -----------------------------------------------------------------------------
+# Scaleway model. Its API key goes to the Key Vault secret scaleway-api-key, and
+# takes up to an hour to reach the gateway. Check that the model is still offered.
+# -----------------------------------------------------------------------------
+# scaleway_model = {
+#   name         = "mistral-small"
+#   base_url     = "https://api.scaleway.ai/v1"
+#   served_model = "mistral-small-3.2-24b-instruct-2506"
+# }
+
+# -----------------------------------------------------------------------------
+# Names, limits and metrics
+# -----------------------------------------------------------------------------
+# model_label_format                    = "%s-%s"
+# token_limit_per_user_per_hour         = 200000
+# request_limit_per_user_per_minute     = 60
+# agent_token_limit_per_hour            = 200000
+# mcp_request_limit_per_user_per_minute = 30
+# metrics_user_label                    = true # one time series per user, by name
+
+# Prices in USD per million tokens, by the model name the provider returns. Empty:
+# the catalog built into the gateway. provider: "azure" (default) for Foundry,
+# "openai" for Scaleway and the local model. The figures below are placeholders.
+# model_prices = {
+#   "mistral-small-3.2-24b-instruct-2506" = {
+#     input    = "0.00"
+#     output   = "0.00"
+#     provider = "openai"
+#   }
+# }
+
+# -----------------------------------------------------------------------------
+# Agents. This map replaces the default one: copy the two default agents from
+# variables.tf to keep them.
+# -----------------------------------------------------------------------------
+# agents = {
+#   release-notes = {
+#     description   = "Rewrites technical changes as short release notes."
+#     system_prompt = "You rewrite technical changes as release notes, in at most five lines."
+#     model_alias   = "gpt-light"
+#   }
+# }

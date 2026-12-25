@@ -81,6 +81,14 @@ After new values in Key Vault, for example with a new `secret_version` (see [SEC
 
 Grafana does not let anyone save these dashboards: change `files/*.json`, then the version. A metric that is not in `tests/metrics.txt` fails the tests: add it there from the documentation of its exporter, not from memory.
 
+### `local-model`
+
+Change it with the GPU off (`gpu-stop.ps1`), then turn the GPU on again: KAITO does not change the VM size nor the preset of a `Workspace` that exists, and the upgrade would be rolled back. The name of the ConfigMap carries the context length, because KAITO does not restart the model when only the content of the ConfigMap changes. Helm knows nothing about a `Workspace`: a successful release does not mean that the model answers, and `atomic` never removes a node that is slow to start.
+
+### `portal`
+
+A new interface needs an entry in `local.uis` of `terraform/platform/portal.tf`, a listener of `gateway` and a NetworkPolicy in front of the application. An interface that signs nobody in must list its `methods` if users may only read.
+
 ### `registry-support`
 
 As for `kagent-bootstrap`, the Job carries the version (`registry-db-prep-<version>`), cannot change without a new one, and sets the password again from its Secret. `files/token.sh` is a copy of the one of `kagent-bootstrap`: change both, a test compares them.
