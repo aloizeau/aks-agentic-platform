@@ -51,7 +51,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__field.labels.family}"
         },
         "overrides": []
       },
@@ -114,7 +115,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__field.labels.model}"
         },
         "overrides": []
       },
@@ -271,7 +273,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__field.labels.model}"
         },
         "overrides": []
       },
@@ -334,7 +337,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__field.labels.model}"
         },
         "overrides": []
       },
@@ -443,7 +447,7 @@
       "id": 10,
       "type": "table",
       "title": "Refus 429 par utilisateur",
-      "description": "Requêtes refusées par une limite, celle de la passerelle ou celle du fournisseur. Pas de répartition par modèle : la limite de la passerelle s'applique avant la lecture du modèle. Total approché : Prometheus ne compte pas le premier refus d'une nouvelle série, 0 veut donc dire « au plus un par série ».",
+      "description": "Requêtes refusées par une limite, celle de la passerelle ou celle du fournisseur. Pas de répartition par modèle : la limite de la passerelle s'applique avant la lecture du modèle. Total approché : les refus déjà comptés à la première collecte d'une nouvelle série manquent, et 0 ne veut pas dire « aucun refus ».",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -524,7 +528,7 @@
       "id": 11,
       "type": "table",
       "title": "Recherches de prix non exactes, par modèle",
-      "description": "Une requête sans prix exact paraît gratuite dans les coûts ci-dessus. Note : le modèle local n'est pas tarifé au jeton : son coût est celui du nœud GPU. Total approché, pas une facture : Prometheus ne compte pas la première valeur d'une nouvelle série. « other » : nom non publié, ou requête refusée avant la lecture du modèle.",
+      "description": "Une requête sans prix exact paraît gratuite dans les coûts ci-dessus. Note : le modèle local n'est pas tarifé au jeton : son coût est celui du nœud GPU. Les appels en échec chez le fournisseur ne sont pas comptés : sans réponse, ils n'ont pas de prix à chercher. Total approché, pas une facture : Prometheus ne compte pas la première valeur d'une nouvelle série. « other » : nom non publié, ou requête refusée avant la lecture du modèle.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -537,7 +541,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (model, status) (increase(agentgateway_cost_catalog_lookups_total{gateway=\"agentgateway-system/ai-gateway\", status!=\"Exact\"}[$__range]))",
+          "expr": "sum by (model, status) (increase(agentgateway_cost_catalog_lookups_total{gateway=\"agentgateway-system/ai-gateway\", status!=\"Exact\", gen_ai_response_model!=\"unknown\"}[$__range]))",
           "instant": true,
           "range": false,
           "format": "table"

@@ -24,7 +24,7 @@
       "id": 2,
       "type": "table",
       "title": "Appels d'outils MCP, par outil et par résultat",
-      "description": "« invoke_agent » lance un agent ; l'agent appelé n'est pas connu de la passerelle. Total approché, pas une facture : Prometheus ne compte pas la première valeur d'une nouvelle série.",
+      "description": "« invoke_agent » lance un agent ; l'agent appelé n'est pas connu de la passerelle. « _OTHER » : outil inconnu, ou outil dont la passerelle n'a encore jamais reçu de réponse (premier appel en échec). Total approché, pas une facture : Prometheus ne compte pas la première valeur d'une nouvelle série.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -144,8 +144,8 @@
     {
       "id": 3,
       "type": "timeseries",
-      "title": "Erreurs de la passerelle sur /mcp, par code HTTP",
-      "description": "Réponses 4xx et 5xx : 401, jeton absent ou refusé ; 429, limite atteinte ; 5xx, kagent injoignable ou trop lent. Un 405 est normal : certains clients essaient un flux que la passerelle ne propose pas.",
+      "title": "Erreurs par minute de la passerelle sur /mcp, par code HTTP",
+      "description": "Réponses 4xx et 5xx : 401, jeton absent ou refusé ; 429, limite atteinte ; 5xx, kagent injoignable ou trop lent. Un 405 est normal : certains clients essaient un flux que la passerelle ne propose pas. Les erreurs déjà comptées à la première collecte d'une nouvelle série manquent : une courbe à 0 ne veut pas dire « aucune erreur ».",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -158,7 +158,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (status) (increase(agentgateway_requests_total{gateway=\"agentgateway-system/ai-gateway\", route=\"agentgateway-system/kagent-mcp\", status=~\"[45]..\"}[$__interval]))",
+          "expr": "sum by (status) (rate(agentgateway_requests_total{gateway=\"agentgateway-system/ai-gateway\", route=\"agentgateway-system/kagent-mcp\", status=~\"[45]..\"}[$__rate_interval])) * 60",
           "instant": false,
           "range": true,
           "legendFormat": "{{status}}"
@@ -166,22 +166,20 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "reqpm",
           "min": 0,
           "noValue": "Aucune erreur",
           "color": {
             "mode": "palette-classic-by-name"
           },
           "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 80,
-            "lineWidth": 0,
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            }
-          },
-          "decimals": 0
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "auto",
+            "pointSize": 6,
+            "spanNulls": false
+          }
         },
         "overrides": []
       },
@@ -196,7 +194,6 @@
           "sort": "desc"
         }
       },
-      "interval": "1m",
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -248,7 +245,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__field.labels.user}"
         },
         "overrides": []
       },
@@ -311,7 +309,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__field.labels.user}"
         },
         "overrides": []
       },
@@ -374,7 +373,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__field.labels.user}"
         },
         "overrides": []
       },

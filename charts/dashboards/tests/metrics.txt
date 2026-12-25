@@ -1,4 +1,6 @@
-# The metrics the dashboards may use: "<type> <name>", as in the sources of the
+# The metrics the dashboards may use, and their labels.
+#
+# "<type> <name>", as in the sources of the
 # exporters. A histogram is queried as <name>_bucket, <name>_sum or <name>_count,
 # never by its bare name, which returns nothing.
 #
@@ -24,3 +26,21 @@ counter vllm:request_success_total
 histogram vllm:time_to_first_token_seconds
 histogram vllm:time_per_output_token_seconds
 histogram vllm:e2e_request_latency_seconds
+#
+# "labels <prefix> <name>...": the labels of every metric that starts with the
+# prefix; the lines add up. A label that does not exist is no error for
+# Prometheus: it groups everything together, or matches nothing.
+#
+# agentgateway: src/telemetry/metrics.rs, RouteIdentifier, HTTPLabels, MCPCall and
+# GenAILabels. user, model and family come from policy-metrics.yaml of the
+# gateway chart.
+labels agentgateway_ bind gateway listener route route_rule user model family
+labels agentgateway_requests_total backend protocol method status reason
+labels agentgateway_request_duration_seconds backend protocol method status reason
+labels agentgateway_mcp_requests_total method outcome resource_type server resource
+labels agentgateway_gen_ai_ gen_ai_operation_name gen_ai_system gen_ai_request_model gen_ai_response_model
+labels agentgateway_gen_ai_client_token_usage gen_ai_token_type
+labels agentgateway_gen_ai_server_request_duration error_type
+labels agentgateway_cost_catalog_lookups_total gen_ai_operation_name gen_ai_system gen_ai_request_model gen_ai_response_model status
+# Nothing for vLLM: one model, and the queries need no label but le, which the
+# script adds to every _bucket.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks files/*.json without Grafana: the JSON model, the PromQL syntax and the
-# metric names. Needs jq and promtool on PATH.
+# metric and label names. Needs jq and promtool on PATH.
 set -uo pipefail
 
 chart="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,7 +27,7 @@ fi
 
 # The names Prometheus knows: a histogram has three, none of them bare.
 known="$(awk '
-  /^#/ || NF == 0 { next }
+  /^#/ || NF == 0 || $1 == "labels" { next }
   $1 == "histogram" { print $2 "_bucket"; print $2 "_sum"; print $2 "_count"; next }
   { print $2 }' "$chart/tests/metrics.txt")"
 
@@ -38,6 +38,23 @@ metric_names() {
     sed -E 's/\b(by|without|on|ignoring|group_left|group_right) *\([^)]*\)//g' |
     grep -oP '(?<![\w:.])[a-zA-Z_:][\w:]*+(?!\s*\()' |
     grep -vxE 'and|or|unless|bool|offset|atan2|inf|nan|by|without|on|ignoring|group_left|group_right'
+}
+
+# The labels a query names: in its matchers, and in the lists of by, without...
+label_names() {
+  local bare
+  bare="$(sed -E 's/"([^"\\]|\\.)*"//g' <<<"$1")"
+  {
+    grep -oP '\{[^}]*\}' <<<"$bare" | grep -oP '[a-zA-Z_]\w*(?=\s*(=|!))'
+    grep -oP '\b(by|without|on|ignoring|group_left|group_right)\s*\(\K[^)]*' <<<"$bare" | grep -oP '[a-zA-Z_]\w*'
+  } | sort -u
+}
+
+# The labels a metric has, from metrics.txt.
+labels_of() {
+  awk -v metric="$1" '
+    metric ~ /_bucket$/ && !le++ { print "le" }
+    $1 == "labels" && index(metric, $2) == 1 { for (i = 3; i <= NF; i++) print $i }' "$chart/tests/metrics.txt"
 }
 
 # rule <file> <description> <jq filter>: the filter lists the offenders.
@@ -80,7 +97,7 @@ check_model() {
 }
 
 check_query() {
-  local name="$1" expr="$2" query metrics metric output
+  local name="$1" expr="$2" query metrics metric output allowed="" label
   # Grafana replaces these before it sends the query.
   query="$(sed -E 's/\$__(rate_interval|interval|range)\b/5m/g; s/\$(\{[^}]*\}|[A-Za-z_]+)/x/g' <<<"$expr")"
   if ! output="$(promtool --experimental promql format "$query" 2>&1)"; then
@@ -100,6 +117,7 @@ check_query() {
     return
   fi
   while read -r metric; do
+    allowed+="$(labels_of "$metric")"$'\n'
     grep -qxF -- "$metric" <<<"$known" ||
       fail "$name : métrique absente de tests/metrics.txt : $metric"
     # The public gateway and the router of Agent Substrate expose the same names.
@@ -108,6 +126,10 @@ check_query() {
       fail "$name : $metric doit être limitée à la passerelle interne : $expr"
     fi
   done <<<"$metrics"
+  while read -r label; do
+    [ -z "$label" ] || grep -qxF -- "$label" <<<"$allowed" ||
+      fail "$name : étiquette « $label » inconnue pour $(paste -sd ' ' <<<"$metrics") : $expr"
+  done < <(label_names "$query")
 }
 
 for file in "${files[@]}"; do
